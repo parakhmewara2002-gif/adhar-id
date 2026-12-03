@@ -1,6 +1,6 @@
 # Test & Verification Report — Aadhaar Print Pro V2 Studio
 
-**Execution Timestamp:** `2026-12-03T09:51:44Z`  
+**Execution Timestamp:** `2026-12-03T11:28:02Z`  
 **Environment:** Node `v22.23.5`, `linux/arm64`, Chromium `142.0.7444.59` (`/usr/bin/chromium`, software rendering), `playwright-core`.
 
 ---
@@ -10,9 +10,9 @@
 | Suite / Check | Status | Executed / Result | Notes |
 |---|---|---|---|
 | **JavaScript Syntax Checks (`node --check`)** | **PASS** | `0` errors across `sw.js`, `js/*.js`, and `tests/*.js` | Executed cleanly prior to final packaging |
-| **Unit & Module Test Suite (`tests/run-tests.js`)** | **PASS** | `17 / 17` test sections passed | Includes Section `6e` (`Photo Enhancer & Auto Cut`), Section `6f` (`Security Hardening`), and Section `6g` (`Offline OCR: bundled Tesseract core, hin/eng .traineddata.gz models, licenses & init failure handling`) |
+| **Unit & Module Test Suite (`tests/run-tests.js`)** | **PASS** | `17 / 17` test sections passed | Includes Section `6e` (Self-Aware Over-Zoom, Over-Cut, Tilt Recovery & Photo Enhancer Safety), Section `6f` (`Security Hardening`), and Section `6g` (Bundled Offline OCR, AI Illumination Normalization & Smart Field Extraction) |
 | **Playwright Chromium E2E (`tests/e2e-playwright.js`)** | **PASS** | `23 / 23` scenarios passed (`0` failed) | `failedRequests: []`, `externalRequests: []`, `canvasWarns: 0`, `domPwdWarns: 0`, `helveticaWarns: 0` (`tessConfigWarns: 8` benign upstream `hin.traineddata` v3 config parameter notices) |
-| **Bundled Offline Hindi/English OCR Execution** | **PASS (VERIFIED OFFLINE)** | Real `tesseract.js@7.0.0` + `tesseract-core-lstm` + `hin`/`eng` `.traineddata.gz` executed under `context.setOffline(true)` after full SW reload | See [OCR-TEST-REPORT.md](file:///workspace/docs/OCR-TEST-REPORT.md) (`S23`: Hindi, English, mixed Hindi+English, Aadhaar UI, Normal Doc UI, blurry, rotated 90°, low-res, init error recovery) |
+| **Bundled Offline Hindi/English OCR + AI Scanner** | **PASS (VERIFIED OFFLINE)** | Real `tesseract.js@7.0.0` + `tesseract-core-lstm` + `hin`/`eng` `.traineddata.gz` executed under `context.setOffline(true)` after full SW reload | See [OCR-TEST-REPORT.md](file:///workspace/docs/OCR-TEST-REPORT.md) (`S23`: Hindi, English, mixed Hindi+English, Aadhaar UI, Normal Doc UI, blurry, rotated 90°, upside-down 180° rescue, shadowed/8°-tilted AI deskew + Smart Fields extraction, init error recovery) |
 | **Physical Hardware Printer Alignment / Feed Check** | **BLOCKED (No Hardware)** | No physical printer attached in container (`lpstat` N/A) | Calibration profiles, X/Y offsets, Landscape PDF, Safe Margins warning & Feed Guide SVG/PDF verified in `S20`; physical paper calibration requires real printer |
 | **100+ Large Batch UI Loop** | **PARTIAL / NOT RUN IN E2E** | Chunked memory-safe sequential loop implemented (`AdahBatchLab`) & ZIP/Quality unit-tested | Not stressed with 100+ real camera JPEGs inside headless CI container |
 
@@ -39,7 +39,7 @@
 17. `PASS: Offline OCR: bundled Tesseract core, hin/eng .traineddata.gz models, licenses & init failure handling`
 
 `ALL_TESTS_PASSED: 17`  
-`V2_TIMINGS_MS: {"detectCard240":123.26,"warpPerspective1200x757":60.15,"enhance1200x757":161.67,"analyzeCard240":1.68,"pdfAssemble4Pages":1.87}`
+`V2_TIMINGS_MS: {"detectCard240":119.94,"warpPerspective1200x757":56.77,"enhance1200x757":271.52,"analyzeCard240":1.64,"pdfAssemble4Pages":1.71}`
 
 ---
 
@@ -59,14 +59,14 @@
 12. `PASS [S14]` PDF Editor Pro: Metadata Inspector & Batch PDF Modal (`2250ms`) — `metaOk: true`, `batchModalOk: true`
 13. `PASS [S15]` Lazy Studio Modules: Scanner/OCR, Print Manager, Projects & PIN App Lock (`7841ms`) — `scannerOk: true`, `printScaleVal: "0.9804"`, `projectsOk: true`, `pinLockOk: true`
 14. `PASS [S16]` Extended Studio Hub, Print Queue, Cost Calculator & Hindi/English i18n (`3920ms`) — `hiHero: "आधार प्रिंट प्रो स्टूडियो"`, `barcodeSvgOk: true`, `templateOk: true`, `qualityLabOk: true`, `backupShaOk: true`
-15. `PASS [S17]` Second Pass Print / Text-Only Reprint workflow (`15037ms`) — `suggested: "aadhaar-cards-2026-12-03-text-only.pdf"`, `txlTransform: "translate(1mm, 0mm)"`, `slotVis: "hidden"`, `cellVis: "hidden"`, `txVis: "visible"`, `box3Vis: {"count":4,"vis":"visible"}`, `withoutBoxScreen: {"slotVis":"hidden","txVis":"visible"}`, `textOnlyPdfSize: 55751`; verified independent per-mode state plus 0-photo blank-sheet **With Boxes (`4 Boxes`)** (`+ Box 3` aligned placement, onboard suppressed) & **Without Box** (`.pass-no-boxes` clean sheet + `-text-only.pdf` export)
-16. `PASS [S18]` Mobile touch selection, 2-finger pinch resize (photo & text) & Normal Print editing tool parity (`4971ms`) — verified 1-finger tap, 1-finger drag, 2-finger pinch resize on `.ncell-box`, `.tx`, and `.slot.has` without affecting sibling boxes or page zoom (`vvScale === 1`)
-17. `PASS [S19]` Desktop mouse click/drag/handle resize/rotate & keyboard inline text editing (`6823ms`) — verified `1280×860` non-touch mouse workflow (`S19`)
-18. `PASS [S20]` Smart Calibration, Landscape PDF, Ghost Opacity, Safe Area Warning, Feed Guide & Hindi/Eng OCR (`9810ms`) — verified ghost opacity CSS `--ghost-opacity: 0.6`, Paper Reinsertion Diagram (`Face-UP`, `bottom-first`), Landscape A4 (`297mm 210mm`, `--print-ox: 2.5mm`, `--print-oy: -1.5mm`) + `-text-only.pdf` download, Printable Area `.oob-warn` detection + pre-print warning modal + `Move Inside Safe Area` clamp resolution, Print Manager error correction calibration + `printer-calibration-portrait.pdf` export, and Scanner Hindi/English OCR honest `Model Missing` status + `→ Normal Text Box` transfer (`नमस्ते India 100%`)
-19. `PASS [S21]` Smart Auto Cut (Normal/Aadhaar/Cut Marks) & Live Photo Enhancer Preview (`14059ms`) — verified corner `.cut-tick` trim marks (`cutTicksCount: 16`, `slotCutTicks: 8`), live pixel-exact `Smart Enhance` preview swap (`enhUpdated: true`), `<Editor>` `Smart Enhance` + `Saturation` + `Split Compare` + `Done`, real Chromium Canvas/Blob pixel validation (`darkOk: true` [`darkLuma: 82.4`], `transOk: true`, `overOk: true`, `grayOk: true`, `exifInfo: {"w":60,"h":120}` EXIF Orientation=6 upright decode), and working `Revert Original` in both Normal Print & Aadhaar Card Tools
-21. `PASS [S22]` Extreme security audit (CSP, spoofed SVG, tampered backup, external URL template, worker scheme, PIN lockout, multi-module stress) (`6700ms`)
-22. `PASS [S23]` Bundled Offline OCR: hin, eng, hin+eng, Aadhaar/Normal UI, blur/rot/lowres, error recovery & offline restart (`21363ms`) — verified `hinText: "नमस्ते भारत\nआधार सेवा"`, `mixText: "नाम: अमित शर्मा\nName: Amit Sharma"`, `engOk`, `blurOk`, `lowResOk`, `rot90Ok`, `initFailHandled`, `aadhaarOcrOk`, `normalOcrOk` under `context.setOffline(true)` after SW reload
-23. `PASS [S10]` Performance metrics (`23ms`) — `mem: { usedMB: 9.54, totalMB: 15.66 }`
+15. `PASS [S17]` Second Pass Print / Text-Only Reprint workflow (`10781ms`) — `suggested: "aadhaar-cards-2026-12-03-text-only.pdf"`, `txlTransform: "translate(1mm, 0mm)"`, `slotVis: "hidden"`, `cellVis: "hidden"`, `txVis: "visible"`, `box3Vis: {"count":4,"vis":"visible"}`, `withoutBoxScreen: {"slotVis":"hidden","txVis":"visible"}`, `textOnlyPdfSize: 55751`; verified independent per-mode state, `With Boxes` / `Without Box` removed from Normal Print 2nd Pass, and 0-photo blank-sheet **With Boxes (`4 Boxes`)** & **Without Box** preserved in Aadhaar Print
+16. `PASS [S18]` Mobile touch selection, 2-finger pinch resize (photo & text) & Normal Print editing tool parity (`5501ms`) — verified 1-finger tap, 1-finger drag, 2-finger pinch resize on `.ncell-box`, `.tx`, and `.slot.has` without affecting sibling boxes or page zoom (`vvScale === 1`)
+17. `PASS [S19]` Desktop mouse click/drag/handle resize/rotate & keyboard inline text editing (`7249ms`) — verified `1280×860` non-touch mouse workflow (`S19`)
+18. `PASS [S20]` Smart Calibration, Landscape PDF, Ghost Opacity, Safe Area Warning, Feed Guide & Hindi/Eng OCR (`10524ms`) — verified ghost opacity CSS `--ghost-opacity: 0.6`, Paper Reinsertion Diagram (`Face-UP`, `bottom-first`), Landscape A4 (`297mm 210mm`, `--print-ox: 2.5mm`, `--print-oy: -1.5mm`) + `-text-only.pdf` download, Printable Area `.oob-warn` detection + pre-print warning modal + `Move Inside Safe Area` clamp resolution, Print Manager error correction calibration + `printer-calibration-portrait.pdf` export
+19. `PASS [S21]` Smart Auto Cut (Normal/Aadhaar/Cut Marks) & Live Photo Enhancer Preview (`10201ms`) — verified corner `.cut-tick` trim marks (`cutTicksCount: 16`, `slotCutTicks: 8`), live pixel-exact `Smart Enhance` preview swap (`enhUpdated: true`), `<Editor>` `Smart Enhance` + `Saturation` + `Split Compare` + `Done`, real Chromium Canvas/Blob pixel validation (`darkOk: true` [`darkLuma: 82.4`], `transOk: true`, `overOk: true`, `grayOk: true`, `exifInfo: {"w":60,"h":120}`), self-aware over-zoom backoff & 10° tilt straightening in Chromium, and `Revert Original`
+21. `PASS [S22]` Extreme security audit (CSP, spoofed SVG, tampered backup, external URL template, worker scheme, PIN lockout, multi-module stress) (`6100ms`)
+22. `PASS [S23]` Bundled Offline OCR: hin, eng, hin+eng, Aadhaar/Normal UI, blur/rot/lowres, error recovery & offline restart (`27805ms`) — verified `hinText: "नमस्ते भारत\nआधार सेवा"`, `mixText: "नाम: अमित शर्मा\nName: Amit Sharma"`, `engOk`, `blurOk`, `lowResOk`, `rot90Ok`, shadowed+8°-tilted AI deskew + Smart Fields (`Aadhaar No.`, `DOB / Date`, `PIN Code`), upside-down 180° orientation rescue, `initFailHandled`, `aadhaarOcrOk`, `normalOcrOk` under `context.setOffline(true)` after SW reload
+23. `PASS [S10]` Performance metrics (`12ms`) — `mem: { usedMB: 10.87, totalMB: 44.86 }`
 24. `PASS [S8]` Zero console errors, page errors, rendering warnings, and external requests (`1ms`) — `failedRequests: []`, `canvasWarns: 0`, `domPwdWarns: 0`, `helveticaWarns: 0` (`tessConfigWarns: 8`)
 
 ---

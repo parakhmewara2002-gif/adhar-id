@@ -1215,6 +1215,64 @@ async function main() {
       );
       assert.strictEqual(blankCropRes.cropRejected, true, "Blank white crop area is rejected to protect card image");
       assert.strictEqual(blankCropRes.p.quad, null, "Rejected crop resets quad to preserve original");
+
+      // Case L: Self-Aware Auto Cut + Zoom + Tilt Auto-Correction
+      // L1: Direct tilt estimation on clockwise +10 deg rotated card image vs upright 0 deg image
+      const mkTiltedCard = (deg) => {
+        const rad = deg * Math.PI / 180;
+        const cos = Math.cos(rad), sin = Math.sin(rad);
+        return mkImg(240, 160, (x, y, w, h) => {
+          const cx = x - w * 0.5, cy = y - h * 0.5;
+          const rx = cx * cos + cy * sin;
+          const ry = -cx * sin + cy * cos;
+          if (Math.abs(rx) > 84 || Math.abs(ry) > 52) return [242, 244, 247, 255];
+          // Outer card border + internal horizontal text/divider bars + grid blocks
+          if (Math.abs(rx) > 80 || Math.abs(ry) > 48) return [30, 50, 85, 255];
+          const rowBar = Math.abs(ry + 28) < 4 || Math.abs(ry + 8) < 3 || Math.abs(ry - 14) < 3 || Math.abs(ry - 32) < 3;
+          const leftBox = rx > -68 && rx < -32 && ry > -18 && ry < 26;
+          if (rowBar && rx > -20 && rx < 70) return [32, 36, 44, 255];
+          if (leftBox) return [70, 95, 130, 255];
+          return [252, 252, 252, 255];
+        });
+      };
+      const upImg = mkTiltedCard(0);
+      const tiltUp = CV.estimateTiltAngle(upImg._data, 240, 160);
+      assert(Math.abs(tiltUp.straightenDeg) < 1.5, "Upright image does not false-trigger tilt correction: " + JSON.stringify(tiltUp));
+
+      const rotPosImg = mkTiltedCard(10);
+      const tiltPos = CV.estimateTiltAngle(rotPosImg._data, 240, 160);
+      assert(tiltPos.confidence >= 0.40 && Math.abs(tiltPos.straightenDeg + 10) <= 2.5, "Detects +10 deg clockwise tilt cleanly: " + JSON.stringify(tiltPos));
+
+      const rStraight = ImgOps.renderCanvasWithSafetySync(
+        rotPosImg,
+        { rot: 0, zoom: 1, ang: 0, ox: 0, oy: 0, enh: { ...ImgOps.ENH_OFF, on: false } },
+        false, 240, 160,
+        { validateCrop: true, autoCorrectGeometry: true }
+      );
+      assert(rStraight.geoFixes.includes("tilt_fixed"), "Auto geometry straightens tilted image: " + JSON.stringify(rStraight.geoFixes));
+      assert(Math.abs(rStraight.p.ang + 10) <= 2.5, "Straighten angle compensates ~ -10 deg: " + rStraight.p.ang);
+
+      // L2: Over-zoomed card image -> self-aware backoff prevents clipping
+      const rOverZoom = ImgOps.renderCanvasWithSafetySync(
+        upImg,
+        { rot: 0, zoom: 2.35, ang: 0, ox: 0.25, oy: 0.2, enh: { ...ImgOps.ENH_OFF, on: false } },
+        false, 240, 160,
+        { validateCrop: true, autoCorrectGeometry: true }
+      );
+      assert(rOverZoom.geoFixes.includes("overzoom_fixed"), "Detects and fixes over-zoom automatically: " + JSON.stringify(rOverZoom.geoFixes));
+      assert(rOverZoom.p.zoom <= 1.85 && rOverZoom.p.zoom < 2.35, "Zoom backed off safely from 2.35: " + rOverZoom.p.zoom);
+
+      // L3: Over-cut tiny quad slicing through inner features -> expanded/recovered cleanly
+      const rOverCut = ImgOps.renderCanvasWithSafetySync(
+        upImg,
+        { rot: 0, zoom: 1, ang: 0, ox: 0, oy: 0, quad: [[0.30, 0.30], [0.70, 0.30], [0.70, 0.70], [0.30, 0.70]], enh: { ...ImgOps.ENH_OFF, on: false } },
+        false, 240, 160,
+        { validateCrop: true, autoCorrectGeometry: true }
+      );
+      assert(
+        rOverCut.geoFixes.includes("overcut_expanded") || rOverCut.geoFixes.includes("overcut_reset"),
+        "Over-cut tight quad triggers expansion or relaxation: " + JSON.stringify(rOverCut.geoFixes)
+      );
     } finally {
       if (origDoc) global.document = origDoc; else delete global.document;
     }
@@ -1331,6 +1389,37 @@ async function main() {
     assert.strictEqual(failRes.status, "INIT_FAILED");
     assert.strictEqual(failRes.text, "");
     assert(failRes.reason.includes("Simulated corrupt WASM init"), "Clear initialization failure message surfaced");
+
+    // Verify AI Smart Field extraction & cleanOcrText formatting
+    const messyOcr = "GOVERNMENT OF INDIA\n|\n  Name:   Ramesh   Kumar  \nDOB: 05/04/1990   Male\nAadhaar: 4829 1029 3847\nPAN: ABCDE1234F   PIN 302001\nMobile: 9876543210\n~";
+    const parsedF = ScannerMod.extractSmartFields(messyOcr);
+    assert.strictEqual(parsedF.docType, "Aadhaar Card");
+    assert(parsedF.items.some(it => it.label === "Aadhaar No." && it.value === "4829 1029 3847"), "Extracts formatted Aadhaar number");
+    assert(parsedF.items.some(it => it.label === "PAN No." && it.value === "ABCDE1234F"), "Extracts PAN number");
+    assert(parsedF.items.some(it => it.label === "DOB / Date" && it.value === "05/04/1990"), "Extracts DOB");
+    assert(parsedF.items.some(it => it.label === "Mobile" && it.value === "9876543210"), "Extracts Mobile number");
+    assert(parsedF.items.some(it => it.label === "PIN Code" && it.value === "302001"), "Extracts PIN code");
+    assert(!parsedF.cleanText.includes("\n|\n"), "Strips isolated single-char OCR noise lines");
+
+    // Verify AI illumination normalization removes uneven shadow across paper while keeping dark ink dark
+    const sw = 120, sh = 80;
+    const shadowBuf = new Uint8ClampedArray(sw * sh * 4);
+    for (let y = 0; y < sh; y++) {
+      for (let x = 0; x < sw; x++) {
+        // Left side in heavy shadow (bg ~ 95), right side bright paper (bg ~ 245)
+        const bgL = x < 60 ? 95 : 245;
+        const isInk = (y >= 30 && y <= 46 && x >= 18 && x <= 102 && (x % 6 < 3));
+        const v = isInk ? Math.round(bgL * 0.28) : bgL;
+        const i = (y * sw + x) * 4;
+        shadowBuf[i] = v; shadowBuf[i + 1] = v; shadowBuf[i + 2] = v; shadowBuf[i + 3] = 255;
+      }
+    }
+    ImgOps.cleanDocumentPixels(shadowBuf, sw, sh, { gray: true, ocr: true });
+    const leftPaper = shadowBuf[(20 * sw + 20) * 4];
+    const leftInk = shadowBuf[(38 * sw + 24) * 4];
+    const rightPaper = shadowBuf[(20 * sw + 95) * 4];
+    assert(leftPaper > 225 && rightPaper > 225, "AI shadow cleaner normalizes both shadowed & bright paper to crisp white: " + leftPaper + "/" + rightPaper);
+    assert(leftInk < 95, "AI shadow cleaner preserves dark ink inside shadowed region: " + leftInk);
   });
 
   // 7. Performance Benchmarks (V2 CV/PDF + PDF Editor)

@@ -1469,11 +1469,15 @@ async function run() {
       const normalWasIndependent = await page.evaluate(() => !document.querySelector(".npage.pass-text-only"));
       assert(normalWasIndependent, "Normal Print pass mode must stay independent from Aadhaar");
 
-      // Now enable Text-Only Reprint in Normal Print independently & verify Include Date + PDF + print CSS
+      // Now enable Text-Only Reprint in Normal Print independently & verify With Boxes / Without Box are REMOVED from Normal Print
       await page.locator(".pane:not(.pane-off)").getByRole("button", { name: /Text-Only Reprint \(2nd Pass\)/i }).click();
       await page.locator(".pane:not(.pane-off)").getByRole("button", { name: /\+ Add Text/i }).click();
       await page.locator(".pane:not(.pane-off)").getByLabel("Text content").fill("NORMAL PASS 2 TEXT");
       await page.waitForSelector(".npage.pass-text-only");
+      const npWithBoxesCount = await page.locator(".pane:not(.pane-off)").getByRole("button", { name: /With Boxes/i }).count();
+      const npWithoutBoxCount = await page.locator(".pane:not(.pane-off)").getByRole("button", { name: /Without Box/i }).count();
+      assert.strictEqual(npWithBoxesCount, 0, "Normal Print 2nd Pass must NOT display With Boxes button");
+      assert.strictEqual(npWithoutBoxCount, 0, "Normal Print 2nd Pass must NOT display Without Box button");
       await page.emulateMedia({ media: "print" });
       const npPrintVis = await page.evaluate(() => {
         const cell = document.querySelector(".npage.pass-text-only .ncell");
@@ -2050,10 +2054,63 @@ async function run() {
       const srcAfterEnh = await page.locator(".ncell img").first().getAttribute("src");
       assert(srcAfterEnh && srcAfterEnh !== srcBeforeEnh, "Live pixel-exact Smart Enhance updated Normal Print preview");
 
-      // 2. 1-click Smart Auto Cut on Selected Normal Print Photo
+      // 2. 1-click Smart Auto Cut on Selected Normal Print Photo + Self-Correcting Tilt & Over-Zoom checks
       await page.getByRole("tab", { name: /Photo \d+ Tools|Selected Photo/i }).click();
       await page.getByRole("button", { name: /Smart Auto Cut/i }).click();
       await page.waitForSelector(".toast", { timeout: 10000 });
+
+      // 2b. Verify self-aware geometry correction fixes tilted photo + over-zoom in real Chromium
+      const smartGeoE2E = await page.evaluate(async () => {
+        const mkTiltedBlob = (deg, w = 320, h = 210) => new Promise(resolve => {
+          const c = document.createElement("canvas");
+          c.width = w; c.height = h;
+          const ctx = c.getContext("2d");
+          ctx.fillStyle = "#f2f4f8";
+          ctx.fillRect(0, 0, w, h);
+          ctx.save();
+          ctx.translate(w / 2, h / 2);
+          ctx.rotate(deg * Math.PI / 180);
+          ctx.fillStyle = "#ffffff";
+          ctx.strokeStyle = "#1e3a8a";
+          ctx.lineWidth = 4;
+          ctx.fillRect(-115, -72, 230, 144);
+          ctx.strokeRect(-115, -72, 230, 144);
+          ctx.fillStyle = "#0f172a";
+          for (let row = -45; row <= 40; row += 22) {
+            ctx.fillRect(-35, row, 125, 8);
+          }
+          ctx.fillStyle = "#334155";
+          ctx.fillRect(-95, -45, 48, 68);
+          ctx.restore();
+          c.toBlob(b => resolve(new File([b], "tilted-card.png", { type: "image/png" })), "image/png");
+        });
+        const file = await mkTiltedBlob(10);
+        const dec = await window.AdahImg.decodeImageFile(file);
+        const autoRes = window.AdahImg.smartAutoCutParams(dec.img, 0, "smart");
+        const safeZoomRes = window.AdahImg.renderCanvasWithSafetySync(
+          dec.img,
+          { rot: 0, zoom: 2.4, ang: 0, ox: 0.2, oy: 0.2, enh: { ...window.AdahImg.ENH_OFF, on: false } },
+          false, 320, 210,
+          { validateCrop: true, autoCorrectGeometry: true }
+        );
+        const tiltRes = window.AdahImg.renderCanvasWithSafetySync(
+          dec.img,
+          { rot: 0, zoom: 1, ang: 0, ox: 0, oy: 0, enh: { ...window.AdahImg.ENH_OFF, on: false } },
+          false, 320, 210,
+          { validateCrop: true, autoCorrectGeometry: true }
+        );
+        if (dec.src) URL.revokeObjectURL(dec.src);
+        return {
+          autoAng: autoRes.p.ang,
+          autoFixes: autoRes.geoFixes || [],
+          zoomAfter: safeZoomRes.p.zoom,
+          zoomFixes: safeZoomRes.geoFixes || [],
+          tiltAng: tiltRes.p.ang,
+          tiltFixes: tiltRes.geoFixes || []
+        };
+      });
+      assert(smartGeoE2E.zoomFixes.includes("overzoom_fixed") && smartGeoE2E.zoomAfter < 2.4, "Chromium Smart Auto Cut fixed over-zoom: " + JSON.stringify(smartGeoE2E));
+      assert(smartGeoE2E.tiltFixes.includes("tilt_fixed") && Math.abs(smartGeoE2E.tiltAng + 10) <= 3, "Chromium Smart Auto Cut straightened 10 deg tilted card: " + JSON.stringify(smartGeoE2E));
 
       // 3. Open <Editor> -> verify Smart Enhance + Saturation slider + Before/After + Done validation
       await page.getByRole("button", { name: /Crop \/ 4 Kone/i }).click();
@@ -2425,7 +2482,33 @@ async function run() {
             ctx.restore();
           }, "rot90-doc.png");
 
-          return { eng, hin, mixed, aadhaarCard, normalDoc, blurry, lowres, rot90 };
+          const shadowedTilted = await mkDoc(920, 440, (ctx, w, h) => {
+            const g = ctx.createLinearGradient(0, 0, w, h);
+            g.addColorStop(0, "#646972");
+            g.addColorStop(0.55, "#b4bcc6");
+            g.addColorStop(1, "#f4f6f9");
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, w, h);
+            ctx.save();
+            ctx.translate(w / 2, h / 2);
+            ctx.rotate(8 * Math.PI / 180);
+            ctx.fillStyle = "#111827";
+            ctx.font = "bold 40px sans-serif";
+            ctx.fillText("SMART ID 4829 1029 3847", -260, -25);
+            ctx.fillText("DOB: 05/04/1990 PIN 302001", -260, 45);
+            ctx.restore();
+          }, "shadow-tilt.png");
+
+          const upsideDown = await mkDoc(840, 260, (ctx, w, h) => {
+            ctx.save();
+            ctx.translate(w / 2, h / 2);
+            ctx.rotate(Math.PI);
+            ctx.font = "bold 44px sans-serif";
+            ctx.fillText("UPSIDE DOWN 2026", -220, 15);
+            ctx.restore();
+          }, "upside-180.png");
+
+          return { eng, hin, mixed, aadhaarCard, normalDoc, blurry, lowres, rot90, shadowedTilted, upsideDown };
         });
 
         const toFilePayload = (d, mime = "image/png") => ({
@@ -2458,27 +2541,41 @@ async function run() {
         }, docImgs.mixed.dataUrl);
         assert(mixRes.ok && /[\u0900-\u097F]/.test(mixRes.text) && /Amit|Sharma/i.test(mixRes.text), "Mixed Hindi+English recognized offline: " + JSON.stringify(mixRes));
 
-        // Run real Edge Cases offline: Blurry, Low-Res Upscaled, Rotated 90deg & Init Failure Recovery
-        const edgeResults = await page.evaluate(async ({ eng, blurry, lowres, rot90 }) => {
+        // Run real Edge Cases offline: Blurry, Low-Res Upscaled, Rotated 90deg, Shadowed+Tilted (AI Deskew+Shadow Clean), Upside-Down 180° Rescue & Init Failure Recovery
+        const edgeResults = await page.evaluate(async ({ eng, blurry, lowres, rot90, shadowedTilted, upsideDown }) => {
           const engR = await window.AdahScanner.runOfflineOcrOnSource(eng.dataUrl, "eng");
           const blurR = await window.AdahScanner.runOfflineOcrOnSource(blurry.dataUrl, "eng", { enhanceMode: "enhanced" });
           const lowR = await window.AdahScanner.runOfflineOcrOnSource(lowres.dataUrl, "eng");
           const rotR = await window.AdahScanner.runOfflineOcrOnSource(rot90.dataUrl, "eng", { rotateDeg: 90 });
+          const shTiltR = await window.AdahScanner.runOfflineOcrOnSource(shadowedTilted.dataUrl, "eng");
+          const up180R = await window.AdahScanner.runOfflineOcrOnSource(upsideDown.dataUrl, "eng");
           const failR = await window.AdahScanner.runOfflineOcrOnSource(eng.dataUrl, "eng", {
             forceReinit: true,
             tesseract: { OEM: { LSTM_ONLY: 1 }, createWorker: async () => { throw new Error("Simulated offline init failure"); } }
           });
           // Verify recovery cleanly after init failure using real bundled worker
           const recovR = await window.AdahScanner.runOfflineOcrOnSource(eng.dataUrl, "eng", { forceReinit: true });
-          return { engR, blurR, lowR, rotR, failR, recovR };
+          return { engR, blurR, lowR, rotR, shTiltR, up180R, failR, recovR };
         }, docImgs);
 
         assert(edgeResults.engR.ok && /Rajesh|Kumar/i.test(edgeResults.engR.text), "English OCR offline: " + edgeResults.engR.text);
         assert(edgeResults.blurR.ok && /RECEIPT|789/i.test(edgeResults.blurR.text), "Blurry image OCR offline: " + edgeResults.blurR.text);
         assert(edgeResults.lowR.ok && /LOW|TEST|99/i.test(edgeResults.lowR.text), "Low-res upscaled OCR offline: " + edgeResults.lowR.text);
         assert(edgeResults.rotR.ok && /ROTATED|PAGE|90/i.test(edgeResults.rotR.text), "Rotated 90deg OCR offline: " + edgeResults.rotR.text);
+        assert(edgeResults.shTiltR.ok && /SMART|4829|1990|302001/i.test(edgeResults.shTiltR.text) && edgeResults.shTiltR.fields && edgeResults.shTiltR.fields.length >= 2, "Shadowed & tilted 8deg OCR auto-deskews, cleans & extracts smart fields offline: " + JSON.stringify(edgeResults.shTiltR));
+        assert(edgeResults.up180R.ok && /UPSIDE|DOWN|2026/i.test(edgeResults.up180R.text), "Upside-down 180deg OCR auto-rescues orientation offline: " + JSON.stringify(edgeResults.up180R));
         assert(!edgeResults.failR.ok && edgeResults.failR.status === "INIT_FAILED" && edgeResults.failR.text === "", "Init failure returns clear failure without fake output");
         assert(edgeResults.recovR.ok && /Rajesh|Kumar/i.test(edgeResults.recovR.text), "Worker recovers cleanly after init failure");
+
+        // Also test Scanner AI Fix (Cut+Tilt) button & Smart Fields UI directly on shadowed/tilted scan
+        await page.locator('.pane:not(.pane-off) input[type="file"][multiple]').first().setInputFiles([toFilePayload(docImgs.shadowedTilted)]);
+        await page.waitForFunction(() => document.querySelectorAll(".pane:not(.pane-off) .scan-page-card").length >= 2, { timeout: 10000 });
+        await page.getByLabel("OCR Language").selectOption("eng");
+        await page.getByRole("button", { name: /^Run Offline OCR$/i }).click();
+        await page.waitForFunction(() => {
+          const panel = document.querySelector(".pane:not(.pane-off)");
+          return panel && /Aadhaar No\.|DOB|PIN Code/i.test(panel.innerText || "");
+        }, { timeout: 35000 });
 
         // B. Aadhaar Print UI OCR Integration Offline
         await page.getByRole("tab", { name: /Aadhaar cards/i }).click();

@@ -1836,7 +1836,10 @@
               p: res.p,
               rot: 0,
               side: res.side || it.side,
-              faceRegion: res.faceRegion || it.faceRegion || null
+              faceRegion: res.faceRegion || it.faceRegion || null,
+              enhStatus: res.enhStatus || "applied",
+              enhMsg: res.cropRejected ? res.cropMsg : (res.enhMsg || res.geoMsg || ""),
+              cropRejected: !!res.cropRejected
             };
           }
         } catch (e) {}
@@ -1876,13 +1879,14 @@
             enhMsg: res.cropRejected ? res.cropMsg : (res.enhMsg || ""),
             cropRejected: !!res.cropRejected
           });
+          const geoNote = res.geoMsg ? (" · " + res.geoMsg) : "";
           const note = res.cropRejected
             ? res.cropMsg
             : res.enhStatus === "rejected" || res.enhStatus === "retried"
               ? res.enhMsg
               : (res.detected
-                  ? ("Smart Auto Cut" + (res.flipped180 ? " + 180°" : "") + " + Quality Enhance ✓")
-                  : "Edge boundary clear nahi — safe quality enhance applied ✓");
+                  ? ("Smart Auto Cut" + (res.flipped180 ? " + 180°" : "") + geoNote + " + Quality Enhance ✓")
+                  : (res.geoMsg ? (res.geoMsg + " + Quality Enhance ✓") : "Edge boundary clear nahi — safe quality enhance applied ✓"));
           showToast(note, true);
         }
       } catch (e) {
@@ -2255,10 +2259,11 @@
           ? ImgOps.smartAutoCutParams(im, targetRatio, "smart")
           : { detected: false, W: im.naturalWidth, H: im.naturalHeight, p: { rot: 0, zoom: 1, ang: 0, ox: 0, oy: 0, enh: ImgOps.analyzeQualityAndEnhanceParams(im).params } };
         const safeRes = ImgOps.renderCardWithSafety
-          ? await ImgOps.renderCardWithSafety(im, res.p, false, res.W, res.H, { validateCrop: !!res.detected, targetRatio })
-          : { outUrl: await ImgOps.renderCardBlob(im, res.p, false, res.W, res.H), enhStatus: "applied", enhMsg: "", cropRejected: false, p: res.p };
+          ? await ImgOps.renderCardWithSafety(im, res.p, false, res.W, res.H, { validateCrop: !!res.detected, autoCorrectGeometry: true, targetRatio })
+          : { outUrl: await ImgOps.renderCardBlob(im, res.p, false, res.W, res.H), enhStatus: "applied", enhMsg: "", cropRejected: false, p: res.p, geoMsg: "" };
         const outUrl = safeRes.enhStatus === "rejected" ? origSrc : safeRes.outUrl;
         const finalDetected = safeRes.cropRejected ? false : res.detected;
+        const geoSummary = safeRes.geoMsg || res.geoMsg || "";
         if (outUrl) {
           commitN(d => ({
             ...d,
@@ -2271,16 +2276,22 @@
               fx: null, enhSrc: undefined, bwSrc: undefined,
               p: safeRes.p || res.p,
               rot: 0,
+              zoom: 1,
+              ox: 0,
+              oy: 0,
               enhStatus: safeRes.enhStatus || "applied",
-              enhMsg: safeRes.cropRejected ? safeRes.cropMsg : (safeRes.enhMsg || ""),
+              enhMsg: safeRes.cropRejected ? safeRes.cropMsg : (safeRes.enhMsg || geoSummary || ""),
               cropRejected: !!safeRes.cropRejected
             } : x)
           }));
+          const geoNote = geoSummary ? (" · " + geoSummary) : "";
           const msg = safeRes.cropRejected
             ? safeRes.cropMsg
             : (safeRes.enhStatus === "retried" || safeRes.enhStatus === "rejected")
               ? safeRes.enhMsg
-              : (finalDetected ? "Smart Auto Cut edges + Photo Enhancer ✓" : "Border nahi mila — Smart Quality Enhance apply hua ✓");
+              : (finalDetected
+                  ? ("Smart Auto Cut edges" + geoNote + " + Photo Enhancer ✓")
+                  : (geoSummary ? (geoSummary + " + Quality Enhance ✓") : "Border nahi mila — Smart Quality Enhance apply hua ✓"));
           showToast(msg, true);
         }
       } catch (e) {
@@ -2314,10 +2325,12 @@
     }, [commitN, showToast]);
 
     const smartEnhanceNormal = useCallback(async () => {
-      const target = docNRef.current.npItems[npSelRef.current] || docNRef.current.npItems[0];
+      const idx = docNRef.current.npItems[npSelRef.current] ? npSelRef.current : 0;
+      const target = docNRef.current.npItems[idx];
       if (!target || !ImgOps || !ImgOps.analyzeQualityAndEnhanceParams) return;
       try {
-        const im = await ImgOps.loadHtmlImage(target.orig || target.src);
+        const origSrc = target.orig || target.src;
+        const im = await ImgOps.loadHtmlImage(origSrc);
         const q = ImgOps.analyzeQualityAndEnhanceParams(im, { allowWhiteBg: false });
         npSet({
           bright: q.params.bright,
@@ -2325,9 +2338,65 @@
           sat: typeof q.params.sat === "number" ? q.params.sat : 1,
           sharp: q.params.sharp
         });
-        showToast("Smart Photo Enhancer (" + q.metrics.verdict + "): Sharp " + q.params.sharp + ", Contrast " + q.params.contrast + " ✓", false);
+
+        let geoNote = "";
+        if (typeof ImgOps.selfCorrectGeometry === "function") {
+          const baseP = target.p
+            ? { ...target.p, zoom: target.zoom || target.p.zoom || 1, ox: target.ox || target.p.ox || 0, oy: target.oy || target.p.oy || 0 }
+            : { rot: 0, zoom: target.zoom || 1, ang: 0, ox: target.ox || 0, oy: target.oy || 0 };
+          const iw = im.naturalWidth || 800, ih = im.naturalHeight || 600;
+          const k = Math.min(1, 1600 / Math.max(iw, ih));
+          const rw = Math.max(16, Math.round(iw * k)), rh = Math.max(16, Math.round(ih * k));
+          const sc = ImgOps.selfCorrectGeometry(im, baseP, rw, rh, null, 0);
+          if (sc && sc.geoFixes && sc.geoFixes.length) {
+            geoNote = sc.geoMsg || "";
+            const needRebake = sc.geoFixes.includes("tilt_fixed") || sc.geoFixes.includes("overcut_expanded") || sc.geoFixes.includes("overcut_reset");
+            if (needRebake && ImgOps.renderCardWithSafety) {
+              const safe = await ImgOps.renderCardWithSafety(im, { ...sc.p, enh: null }, false, rw, rh, {
+                validateCrop: !!(sc.p && sc.p.quad),
+                autoCorrectGeometry: false
+              });
+              if (safe && safe.outUrl) {
+                commitN(d => ({
+                  ...d,
+                  npItems: d.npItems.map((x, j) => j === idx ? {
+                    ...x,
+                    src: safe.outUrl,
+                    orig: origSrc,
+                    lastValidSrc: x.src,
+                    fx: null, enhSrc: undefined, bwSrc: undefined,
+                    p: safe.p || sc.p,
+                    rot: 0,
+                    zoom: 1,
+                    ox: 0,
+                    oy: 0,
+                    enhMsg: geoNote || safe.enhMsg || ""
+                  } : x)
+                }));
+              }
+            } else {
+              commitN(d => ({
+                ...d,
+                npItems: d.npItems.map((x, j) => j === idx ? {
+                  ...x,
+                  zoom: sc.p.zoom || 1,
+                  ox: sc.p.ox || 0,
+                  oy: sc.p.oy || 0,
+                  enhMsg: geoNote
+                } : x)
+              }));
+            }
+          }
+        }
+
+        showToast(
+          "Smart Photo Enhancer (" + q.metrics.verdict + ")" +
+          (geoNote ? (": " + geoNote + " · ") : ": ") +
+          "Sharp " + q.params.sharp + ", Contrast " + q.params.contrast + " ✓",
+          !!geoNote
+        );
       } catch (e) {}
-    }, [showToast]);
+    }, [commitN, showToast]);
 
     const npRemove = i => {
       commitN(d => ({ ...d, npItems: d.npItems.filter((_, j) => j !== i) }));
@@ -2720,7 +2789,7 @@
       setInlineOcr({
         mode: modeKey, src: srcUrl, rot: rotDeg || 0, lang: useLang,
         text: inlineOcr && inlineOcr.src === srcUrl ? inlineOcr.text : "",
-        confidence: 0, blocksCount: 0, error: "", usedRetry: false
+        confidence: 0, blocksCount: 0, error: "", usedRetry: false, usedDeskew: 0, usedAngle: 0, docType: "", fields: []
       });
       setBusyMsg("Loading offline OCR (" + useLang + ")...");
       try {
@@ -2733,8 +2802,8 @@
         }
         const res = await window.AdahScanner.runOfflineOcrOnSource(srcUrl, useLang, {
           rotateDeg: rotDeg || 0,
-          enhanceMode: retryEnhanced ? "enhanced" : "standard",
-          skipRetry: !!retryEnhanced,
+          enhanceMode: retryEnhanced ? "ai-clean" : undefined,
+          skipRetry: false,
           onProgress: info => {
             if (info && info.status) {
               const pct = typeof info.progress === "number" ? (" " + Math.round(info.progress * 100) + "%") : "";
@@ -2749,6 +2818,10 @@
             confidence: res.confidence || 0,
             blocksCount: res.blocksCount || 0,
             usedRetry: !!res.usedRetry,
+            usedDeskew: res.usedDeskew || 0,
+            usedAngle: res.usedAngle || 0,
+            docType: res.docType || "",
+            fields: Array.isArray(res.fields) ? res.fields : [],
             error: res.text ? "" : "No readable text found — try Retry OCR or switch language."
           });
           showToast(res.text ? ("Extracted " + (res.blocksCount || 1) + " line(s) offline ✓") : "No text detected in image", false);
@@ -3072,21 +3145,21 @@
           h("div", { className: "note", style: { fontWeight: 600, color: "var(--accent)" } },
             tr("passHint", "2nd Pass active: Cards/Ref shown as screen ghost guides; Print & PDF output ONLY text overlays.")
           ),
-          h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 } },
+          isA && h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 } },
             h("span", { style: { fontSize: 12, fontWeight: 600 } }, "Layout Boxes:"),
-            h("div", { className: "btn-group", role: "group", "aria-label": (isA ? "Aadhaar " : "Normal ") + "2nd pass box guide mode" },
+            h("div", { className: "btn-group", role: "group", "aria-label": "Aadhaar 2nd pass box guide mode" },
               h("button", {
                 className: "sm " + (curPass.boxGuide !== false ? "p" : ""),
                 "aria-pressed": curPass.boxGuide !== false,
                 onClick: () => setCurPass(o => ({ ...o, boxGuide: true }))
-              }, isA ? "With Boxes (" + cnt + ")" : "With Boxes"),
+              }, "With Boxes (" + cnt + ")"),
               h("button", {
                 className: "sm " + (curPass.boxGuide === false ? "p" : ""),
                 "aria-pressed": curPass.boxGuide === false,
                 onClick: () => setCurPass(o => ({ ...o, boxGuide: false }))
               }, "Without Box")
             ),
-            isA && curPass.boxGuide !== false && h("div", { className: "btn-group", role: "group", "aria-label": "2nd pass Aadhaar box count" },
+            curPass.boxGuide !== false && h("div", { className: "btn-group", role: "group", "aria-label": "2nd pass Aadhaar box count" },
               [2, 4, 6, 8].map(numB => h("button", {
                 key: numB,
                 className: "sm " + (cnt === numB ? "p" : ""),
@@ -3333,7 +3406,7 @@
         h("div", { className: "nwrap", style: { width: sheetPx * scale, height: sheetHPx * scale } },
           h("div", { className: "nscaler" + (isLandscape ? " landscape" : ""), style: { transform: "scale(" + scale + ")" } },
             h("div", {
-              className: "npage" + (isLandscape ? " landscape" : "") + (passN.textOnly ? (" pass-text-only" + (passN.includeDate ? " pass-keep-date" : "") + (passN.boxGuide === false ? " pass-no-boxes" : " pass-with-boxes")) : ""),
+              className: "npage" + (isLandscape ? " landscape" : "") + (passN.textOnly ? (" pass-text-only" + (passN.includeDate ? " pass-keep-date" : "")) : ""),
               style: passN.textOnly ? { "--ghost-opacity": String(passN.ghostOpacity ?? 0.25) } : undefined
             },
               passN.textOnly && ghostRefN && h("img", { className: "ghost-ref-img", src: ghostRefN, alt: "" }),
@@ -4087,7 +4160,8 @@
             h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 } },
               h("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
                 h("strong", { style: { fontSize: 12.5 } }, "Offline OCR Result (" + (inlineOcr.mode === "n" ? "Normal Document" : "Aadhaar Card") + ")"),
-                inlineOcr.confidence > 0 && h("span", { className: "studio-badge ok" }, "~" + inlineOcr.confidence + "% conf" + (inlineOcr.usedRetry ? " · Auto-Enhanced" : ""))
+                inlineOcr.confidence > 0 && h("span", { className: "studio-badge ok" }, "~" + inlineOcr.confidence + "% conf" + (inlineOcr.usedDeskew ? (" · Deskew " + inlineOcr.usedDeskew + "°") : "") + (inlineOcr.usedRetry ? " · AI-Cleaned" : "")),
+                inlineOcr.docType && inlineOcr.docType !== "Document" && h("span", { className: "studio-badge ok" }, inlineOcr.docType)
               ),
               h("div", { className: "btns" },
                 h("select", {
@@ -4109,6 +4183,14 @@
               )
             ),
             inlineOcr.error && h("div", { className: "note", role: "alert", style: { color: "var(--danger)", fontWeight: 600 } }, inlineOcr.error),
+            Array.isArray(inlineOcr.fields) && inlineOcr.fields.length > 0 && h("div", { className: "btns", style: { marginTop: 4, marginBottom: 4 } },
+              inlineOcr.fields.map((fld, fi) => h("button", {
+                key: fi,
+                className: "sm",
+                title: "Click to copy " + fld.label,
+                onClick: () => { try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(fld.value).catch(() => {}); } catch (e) {} showToast("Copied " + fld.label + ": " + fld.value, false); }
+              }, fld.label + ": " + fld.value))
+            ),
             h("textarea", {
               rows: 3,
               "aria-label": "Inline extracted OCR text",
@@ -4116,10 +4198,23 @@
               placeholder: inlineOcrBusy ? "Recognizing text offline..." : "Edit extracted text here before inserting or copying...",
               onChange: e => {
                 const v = e.target.value;
-                setInlineOcr(c => c ? { ...c, text: v } : c);
+                const nextFields = (window.AdahScanner && typeof window.AdahScanner.extractSmartFields === "function")
+                  ? window.AdahScanner.extractSmartFields(v)
+                  : null;
+                setInlineOcr(c => c ? { ...c, text: v, fields: nextFields ? nextFields.items : c.fields, docType: nextFields ? nextFields.docType : c.docType } : c);
               }
             }),
             h("div", { className: "btns" },
+              h("button", {
+                className: "sm",
+                disabled: !(inlineOcr.text || "").trim(),
+                onClick: () => {
+                  if (window.AdahScanner && typeof window.AdahScanner.cleanOcrText === "function") {
+                    const cleaned = window.AdahScanner.cleanOcrText(inlineOcr.text);
+                    setInlineOcr(c => c ? { ...c, text: cleaned } : c);
+                  }
+                }
+              }, "Clean Format"),
               h("button", {
                 className: "sm",
                 disabled: !(inlineOcr.text || "").trim(),
@@ -4199,7 +4294,31 @@
       h("div", { className: "pane" + (tab === "scanner" ? "" : " pane-off") },
         tab === "scanner" && (
           studioMods.scanner && window.AdahScanner && window.AdahScanner.ScannerStudio
-            ? h(window.AdahScanner.ScannerStudio, { onSendTextToStudio: handleOcrSendText })
+            ? h(window.AdahScanner.ScannerStudio, {
+                onSendTextToStudio: handleOcrSendText,
+                onSendToAadhaar: async (scanUrl, name) => {
+                  try {
+                    const res = await fetch(scanUrl);
+                    const blob = await res.blob();
+                    const ownUrl = URL.createObjectURL(blob);
+                    const limitN = Math.max(1, layRef.current.n || 4);
+                    const emptySlot = docARef.current.items.slice(0, limitN).findIndex(x => !x);
+                    const targetIdx = emptySlot >= 0 ? emptySlot : Math.max(0, Math.min(limitN - 1, sel >= 0 ? sel : 0));
+                    setSlot(targetIdx, { uid: St.makeUid("a"), src: ownUrl, orig: ownUrl, name: name || "scan.jpg", rot: 0, dx: 0, dy: 0 }, "Scanned page added to Card #" + (targetIdx + 1) + " ✓");
+                    switchTab("aadhaar-cards");
+                  } catch (e) {}
+                },
+                onSendToPhoto: async (scanUrl, name) => {
+                  try {
+                    const res = await fetch(scanUrl);
+                    const blob = await res.blob();
+                    const ownUrl = URL.createObjectURL(blob);
+                    commitN(d => ({ ...d, npItems: d.npItems.concat([{ uid: St.makeUid("n"), src: ownUrl, orig: ownUrl, fx: ownUrl, name: name || "scan.jpg", rot: 0, dx: 0, dy: 0 }]) }));
+                    switchTab("normal");
+                    showToast("Scanned page added to Normal Print ✓", true);
+                  } catch (e) {}
+                }
+              })
             : h("div", { className: "onboard", style: { textAlign: "center", padding: "24px" } }, h("h2", null, "Loading Scanner & OCR Module..."))
         )
       ),

@@ -357,6 +357,67 @@
     ctx.putImageData(id, 0, 0);
   }
 
+  /**
+   * Local background illumination normalization for shadowed/uneven document scans & OCR.
+   */
+  function cleanDocumentPixels(d, w, h, opts) {
+    const o = opts || {};
+    const n = w * h;
+    if (!n || !d || d.length < n * 4) return;
+    const L = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const j = i * 4;
+      const al = d[j + 3] / 255;
+      const R = al < 1 ? d[j] * al + 255 * (1 - al) : d[j];
+      const G = al < 1 ? d[j + 1] * al + 255 * (1 - al) : d[j + 1];
+      const B = al < 1 ? d[j + 2] * al + 255 * (1 - al) : d[j + 2];
+      L[i] = 0.299 * R + 0.587 * G + 0.114 * B;
+    }
+    const rBg = Math.max(8, Math.min(48, Math.round(Math.max(w, h) / 26)));
+    let bg = boxBlur(L, w, h, rBg);
+    bg = boxBlur(bg, w, h, rBg);
+
+    const isBW = !!o.bw;
+    const isGray = !!(o.gray || isBW || o.ocr);
+    const hiRatio = isBW ? 0.89 : (o.ocr ? 0.92 : 0.94);
+    const loRatio = isBW ? 0.62 : (o.ocr ? 0.42 : 0.34);
+    const denom = Math.max(0.12, hiRatio - loRatio);
+
+    for (let i = 0; i < n; i++) {
+      const j = i * 4;
+      const bgVal = Math.max(42, bg[i] * 1.03);
+      const ratio = L[i] / bgVal;
+      let norm;
+      if (ratio >= hiRatio) {
+        norm = 254;
+      } else if (ratio <= loRatio) {
+        norm = isBW ? 14 : Math.max(12, Math.round((ratio / loRatio) * 65));
+      } else {
+        const t = (ratio - loRatio) / denom;
+        const curved = isBW ? (t * t * (3 - 2 * t)) : Math.pow(t, 0.88);
+        norm = Math.round(28 + curved * 226);
+      }
+      norm = Math.max(0, Math.min(255, norm));
+
+      if (isGray) {
+        d[j] = d[j + 1] = d[j + 2] = norm;
+        d[j + 3] = 255;
+      } else {
+        const al = d[j + 3] / 255;
+        const R = al < 1 ? d[j] * al + 255 * (1 - al) : d[j];
+        const G = al < 1 ? d[j + 1] * al + 255 * (1 - al) : d[j + 1];
+        const B = al < 1 ? d[j + 2] * al + 255 * (1 - al) : d[j + 2];
+        const srcL = Math.max(10, L[i]);
+        const paperBlend = ratio >= hiRatio ? 0.85 : 0;
+        const gain = Math.max(0.45, Math.min(2.15, norm / srcL));
+        d[j] = Math.max(0, Math.min(255, Math.round(R * gain * (1 - paperBlend) + 254 * paperBlend)));
+        d[j + 1] = Math.max(0, Math.min(255, Math.round(G * gain * (1 - paperBlend) + 254 * paperBlend)));
+        d[j + 2] = Math.max(0, Math.min(255, Math.round(B * gain * (1 - paperBlend) + 254 * paperBlend)));
+        d[j + 3] = 255;
+      }
+    }
+  }
+
   function makeCanvas(w, h) {
     if (typeof OffscreenCanvas === "function" && typeof document === "undefined") {
       return new OffscreenCanvas(w, h);
@@ -666,6 +727,195 @@
     return res;
   }
 
+  function quadAreaNorm(q) {
+    if (!Array.isArray(q) || q.length !== 4) return 1;
+    let a = 0;
+    for (let i = 0; i < 4; i++) {
+      const p1 = q[i], p2 = q[(i + 1) % 4];
+      a += p1[0] * p2[1] - p2[0] * p1[1];
+    }
+    return Math.abs(a) * 0.5;
+  }
+
+  function padQuadNorm(quad, padFrac) {
+    if (!Array.isArray(quad) || quad.length !== 4) return quad;
+    const f = 1 + Math.max(0, Math.min(0.4, padFrac || 0.08));
+    let cx = 0, cy = 0;
+    for (let i = 0; i < 4; i++) { cx += quad[i][0]; cy += quad[i][1]; }
+    cx *= 0.25; cy *= 0.25;
+    return quad.map(pt => [
+      Math.max(0, Math.min(1, +(cx + (pt[0] - cx) * f).toFixed(5))),
+      Math.max(0, Math.min(1, +(cy + (pt[1] - cy) * f).toFixed(5)))
+    ]);
+  }
+
+  function measureBorderClip(d, w, h) {
+    if (!d || w < 24 || h < 24) return { clippedSides: 0, sides: {}, borderActivity: 0 };
+    const band = Math.max(2, Math.round(Math.min(w, h) * 0.03));
+    const lumAt = (x, y) => {
+      const i = (y * w + x) * 4;
+      return 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    };
+    const checkStrip = (x0, x1, y0, y1, horizontalEdge) => {
+      let active = 0, tot = 0;
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x += 2) {
+          tot++;
+          const l0 = lumAt(x, y);
+          // Tangential gradient ignores straight card border frame lines while detecting sliced text/content
+          const lt = horizontalEdge ? lumAt(Math.min(w - 1, x + 2), y) : lumAt(x, Math.min(h - 1, y + 2));
+          if (Math.abs(l0 - lt) > 22) active++;
+        }
+      }
+      const rate = active / Math.max(1, tot);
+      return { rate, clipped: rate >= 0.09 };
+    };
+    const top = checkStrip(Math.round(w * 0.08), Math.round(w * 0.92), 1, Math.min(h - 3, band), true);
+    const bottom = checkStrip(Math.round(w * 0.08), Math.round(w * 0.92), Math.max(1, h - 2 - band), h - 2, true);
+    const left = checkStrip(1, Math.min(w - 3, band), Math.round(h * 0.08), Math.round(h * 0.92), false);
+    const right = checkStrip(Math.max(1, w - 2 - band), w - 2, Math.round(h * 0.08), Math.round(h * 0.92), false);
+    const clippedSides = (top.clipped ? 1 : 0) + (bottom.clipped ? 1 : 0) + (left.clipped ? 1 : 0) + (right.clipped ? 1 : 0);
+    const borderActivity = Number(((top.rate + bottom.rate + left.rate + right.rate) * 0.25).toFixed(3));
+    return {
+      clippedSides,
+      sides: { top: top.clipped, bottom: bottom.clipped, left: left.clipped, right: right.clipped },
+      borderActivity
+    };
+  }
+
+  function inspectCutAndZoomGeometry(img, p, rw, rh, origStats) {
+    const useP = p || { rot: 0, zoom: 1, ang: 0, ox: 0, oy: 0 };
+    const iw = img ? (img.naturalWidth || img.width || 0) : 0;
+    const ih = img ? (img.naturalHeight || img.height || 0) : 0;
+    if (!iw || !ih) {
+      return { overZoom: false, overCut: false, tilted: false, quadAreaFrac: 1, clippedSides: 0, borderActivity: 0, tiltInfo: { angleDeg: 0, straightenDeg: 0, confidence: 0, edgeCount: 0 } };
+    }
+    const aspect = (rw && rh) ? (rw / rh) : (iw / ih);
+    const pw = Math.min(260, Math.max(80, Math.round(rw || 240)));
+    const ph = Math.max(50, Math.min(260, Math.round(pw / Math.max(0.25, aspect))));
+    const sc = makeCanvas(pw, ph);
+    const sctx = sc.getContext("2d", { willReadFrequently: true });
+    drawCard(sctx, img, pw, ph, { ...useP, enh: null, peek: true }, false, false);
+    const rgba = sctx.getImageData(0, 0, pw, ph).data;
+    const clipInfo = measureBorderClip(rgba, pw, ph);
+    const quadAreaFrac = (useP.quad && useP.quad.length === 4) ? quadAreaNorm(useP.quad) : 1;
+    const tiltInfo = (CV && typeof CV.estimateTiltAngle === "function")
+      ? CV.estimateTiltAngle(rgba, pw, ph)
+      : { angleDeg: 0, straightenDeg: 0, confidence: 0, edgeCount: 0 };
+
+    const z = Number(useP.zoom || 1);
+    const ox = Math.abs(useP.ox || 0);
+    const oy = Math.abs(useP.oy || 0);
+    const overZoom = (z > 1.32 && clipInfo.clippedSides >= 2) ||
+      (z > 1.75) ||
+      ((ox > 0.14 || oy > 0.14) && clipInfo.clippedSides >= 1);
+    const overCut = !!(useP.quad && (
+      (quadAreaFrac < 0.36 && (!origStats || origStats.spread > 14)) ||
+      (quadAreaFrac < 0.78 && clipInfo.clippedSides >= 2)
+    ));
+    const tilted = !!(tiltInfo && tiltInfo.confidence >= 0.40 && Math.abs(tiltInfo.straightenDeg) >= 1.8 && Math.abs(tiltInfo.straightenDeg) <= 28);
+
+    return {
+      overZoom,
+      overCut,
+      tilted,
+      quadAreaFrac: Number(quadAreaFrac.toFixed(3)),
+      clippedSides: clipInfo.clippedSides,
+      borderActivity: clipInfo.borderActivity,
+      tiltInfo
+    };
+  }
+
+  function selfCorrectGeometry(img, p, rw, rh, origStats, targetRatio) {
+    let cur = p ? { ...p } : { rot: 0, zoom: 1, ang: 0, ox: 0, oy: 0 };
+    const iw = img ? (img.naturalWidth || img.width || rw) : rw;
+    const ih = img ? (img.naturalHeight || img.height || rh) : rh;
+    const geoFixes = [];
+    const notes = [];
+
+    // 1. Over-cut recovery (expand quad outward cleanly, or reset if tiny/heavily clipped)
+    let g = inspectCutAndZoomGeometry(img, cur, rw, rh, origStats);
+    if (g.overCut && cur.quad) {
+      const expanded = padQuadNorm(cur.quad, 0.08);
+      const qv = (CV && CV.validateQuad) ? CV.validateQuad(expanded, iw, ih, targetRatio || 0) : { ok: true };
+      if (qv.ok) {
+        const cand = { ...cur, quad: expanded };
+        const gExp = inspectCutAndZoomGeometry(img, cand, rw, rh, origStats);
+        if (!gExp.overCut && gExp.clippedSides < g.clippedSides) {
+          cur = cand;
+          g = gExp;
+          geoFixes.push("overcut_expanded");
+          notes.push("Auto-expanded tight cut");
+        } else {
+          const wider = padQuadNorm(cur.quad, 0.15);
+          const qv2 = (CV && CV.validateQuad) ? CV.validateQuad(wider, iw, ih, targetRatio || 0) : { ok: true };
+          const cand2 = qv2.ok ? { ...cur, quad: wider } : { ...cur, quad: null, zoom: 1, ox: 0, oy: 0 };
+          const gWider = inspectCutAndZoomGeometry(img, cand2, rw, rh, origStats);
+          if (qv2.ok && !gWider.overCut && gWider.quadAreaFrac >= 0.34) {
+            cur = cand2;
+            g = gWider;
+            geoFixes.push("overcut_expanded");
+            notes.push("Auto-expanded tight cut");
+          } else {
+            cur = { ...cur, quad: null, zoom: 1, ox: 0, oy: 0 };
+            g = inspectCutAndZoomGeometry(img, cur, rw, rh, origStats);
+            geoFixes.push("overcut_reset");
+            notes.push("Tight cut relaxed to preserve edges");
+          }
+        }
+      } else {
+        cur = { ...cur, quad: null, zoom: 1, ox: 0, oy: 0 };
+        g = inspectCutAndZoomGeometry(img, cur, rw, rh, origStats);
+        geoFixes.push("overcut_reset");
+        notes.push("Tight cut relaxed to preserve edges");
+      }
+    }
+
+    // 2. Over-zoom recovery (dial zoom/pan back smoothly when over-magnified or clipping edges)
+    if (g.overZoom) {
+      const zStep = Math.max(1.0, Math.min(1.18, Number(((cur.zoom || 1) * 0.78).toFixed(2))));
+      const candZoom = {
+        ...cur,
+        zoom: zStep,
+        ox: Number(((cur.ox || 0) * 0.4).toFixed(3)),
+        oy: Number(((cur.oy || 0) * 0.4).toFixed(3))
+      };
+      const gz = inspectCutAndZoomGeometry(img, candZoom, rw, rh, origStats);
+      if (!gz.overZoom && gz.clippedSides <= 1) {
+        cur = candZoom;
+        g = gz;
+      } else {
+        cur = { ...cur, zoom: 1.0, ox: 0, oy: 0 };
+        g = inspectCutAndZoomGeometry(img, cur, rw, rh, origStats);
+      }
+      geoFixes.push("overzoom_fixed");
+      notes.push("Over-zoom backed off to " + Number((cur.zoom || 1).toFixed(2)) + "x");
+    }
+
+    // 3. Tilt recovery (straighten crooked/skewed photos and verify angle reduced)
+    if (g.tilted && g.tiltInfo) {
+      const tryAng = Math.max(-28, Math.min(28, Number(((cur.ang || 0) + g.tiltInfo.straightenDeg).toFixed(1))));
+      const candTilt = { ...cur, ang: tryAng };
+      const gt = inspectCutAndZoomGeometry(img, candTilt, rw, rh, origStats);
+      const oldAbs = Math.abs(g.tiltInfo.straightenDeg);
+      const newAbs = gt.tiltInfo ? Math.abs(gt.tiltInfo.straightenDeg) : 0;
+      const newConf = gt.tiltInfo ? gt.tiltInfo.confidence : 0;
+      if (newAbs <= oldAbs - 0.8 || newAbs < 1.8 || newConf < 0.35) {
+        cur = candTilt;
+        g = gt;
+        geoFixes.push("tilt_fixed");
+        notes.push("Straightened " + (g.tiltInfo ? Math.abs(Math.round(tryAng * 10) / 10) : Math.abs(tryAng)) + "°");
+      }
+    }
+
+    return {
+      p: cur,
+      geoFixes,
+      geoMsg: notes.join(" · "),
+      inspection: g
+    };
+  }
+
   // Only analyzes orientation when card was actually detected (avoids false 180 flips on background clutter)
   function autoAnalyzeParamsOnly(img, enhOpts) {
     let p = null, detected = false;
@@ -700,7 +950,18 @@
         confidence = info.confidence;
       } catch (e) {}
     }
-    return { p, detected, flipped180, side, confidence, faceRegion, enhMetrics };
+
+    // Self-correct over-cut, over-zoom, and tilt (both residual after quad warp or on full image)
+    let geoFixes = [], geoMsg = "";
+    try {
+      const origStats = sampleImageStats(img);
+      const sc = selfCorrectGeometry(img, p, 1200, 757, origStats, 1.585);
+      p = sc.p;
+      geoFixes = sc.geoFixes;
+      geoMsg = sc.geoMsg;
+    } catch (e) {}
+
+    return { p, detected, flipped180, side, confidence, faceRegion, enhMetrics, geoFixes, geoMsg };
   }
 
   function smartAutoCutParams(img, targetRatio, enhOpts) {
@@ -720,17 +981,31 @@
     }
     const iw = img.naturalWidth || img.width || 800, ih = img.naturalHeight || img.height || 600;
     const k = Math.min(1, 1600 / Math.max(iw, ih));
-    const baseP = docRes ? docRes.p : { rot: 0, zoom: 1, ang: 0, ox: 0, oy: 0 };
+    const W = docRes ? docRes.W : Math.max(16, Math.round(iw * k));
+    const H = docRes ? docRes.H : Math.max(16, Math.round(ih * k));
+    let baseP = { ...(docRes ? docRes.p : { rot: 0, zoom: 1, ang: 0, ox: 0, oy: 0 }), enh: enhUse };
+
+    let geoFixes = [], geoMsg = "";
+    try {
+      const origStats = sampleImageStats(img);
+      const sc = selfCorrectGeometry(img, baseP, W, H, origStats, targetRatio || 0);
+      baseP = sc.p;
+      geoFixes = sc.geoFixes;
+      geoMsg = sc.geoMsg;
+    } catch (e) {}
+
     return {
       detected: !!docRes,
-      W: docRes ? docRes.W : Math.max(16, Math.round(iw * k)),
-      H: docRes ? docRes.H : Math.max(16, Math.round(ih * k)),
-      p: { ...baseP, enh: enhUse },
+      W,
+      H,
+      p: baseP,
       flipped180: false,
       side: "unknown",
       confidence: 0,
       faceRegion: null,
-      enhMetrics
+      enhMetrics,
+      geoFixes,
+      geoMsg
     };
   }
 
@@ -748,6 +1023,8 @@
         enhReasons: ["corrupt_source"],
         cropRejected: false,
         cropMsg: "",
+        geoFixes: [],
+        geoMsg: "",
         origStats
       };
     }
@@ -755,6 +1032,8 @@
     let useP = p ? { ...p } : { rot: 0, zoom: 1, ang: 0, ox: 0, oy: 0 };
     let cropRejected = false;
     let cropMsg = "";
+    let geoFixes = [];
+    let geoMsg = "";
 
     // 1. Validate Auto Cut corners & crop pixels before applying enhancement
     if (opts && opts.validateCrop) {
@@ -783,6 +1062,14 @@
       }
     }
 
+    // 1b. Self-aware Auto Fix for over-cut, over-zoom, and tilted photo when enabled
+    if (!cropRejected && opts && opts.autoCorrectGeometry) {
+      const sc = selfCorrectGeometry(img, useP, rw, rh, origStats, opts.targetRatio || 0);
+      useP = sc.p;
+      geoFixes = sc.geoFixes;
+      geoMsg = sc.geoMsg;
+    }
+
     // Measure baseline (cropped unenhanced) pixels so enhancement comparisons stay exact
     const baseC = makeCanvas(rw, rh);
     const baseCtx = baseC.getContext("2d", { willReadFrequently: true });
@@ -796,10 +1083,12 @@
         canvas: baseC,
         p: useP,
         enhStatus: "unchanged",
-        enhMsg: cropRejected ? cropMsg : "",
+        enhMsg: cropRejected ? cropMsg : (geoMsg || ""),
         enhReasons: [],
         cropRejected,
         cropMsg,
+        geoFixes,
+        geoMsg,
         origStats: baseStats,
         outStats: baseStats
       };
@@ -820,10 +1109,12 @@
         canvas: outC,
         p: useP,
         enhStatus: "applied",
-        enhMsg: cropRejected ? cropMsg : "Enhancement verified ✓",
+        enhMsg: cropRejected ? cropMsg : (geoMsg ? ("Enhancement verified · " + geoMsg + " ✓") : "Enhancement verified ✓"),
         enhReasons: [],
         cropRejected,
         cropMsg,
+        geoFixes,
+        geoMsg,
         origStats: baseStats,
         outStats
       };
@@ -846,10 +1137,12 @@
         canvas: retryC,
         p: retryP,
         enhStatus: "retried",
-        enhMsg: "Strong enhancement rejected (" + v1.reasons.join(", ") + "); gentle safe retry applied ✓",
+        enhMsg: "Strong enhancement rejected (" + v1.reasons.join(", ") + "); gentle safe retry applied" + (geoMsg ? (" · " + geoMsg) : "") + " ✓",
         enhReasons: v1.reasons,
         cropRejected,
         cropMsg,
+        geoFixes,
+        geoMsg,
         origStats: baseStats,
         outStats: retryStats
       };
@@ -866,6 +1159,8 @@
       enhReasons: v2.reasons,
       cropRejected,
       cropMsg,
+      geoFixes,
+      geoMsg,
       origStats: baseStats,
       outStats: baseStats
     };
@@ -902,6 +1197,8 @@
       enhReasons: res.enhReasons,
       cropRejected: res.cropRejected,
       cropMsg: res.cropMsg,
+      geoFixes: res.geoFixes || info.geoFixes || [],
+      geoMsg: res.geoMsg || info.geoMsg || "",
       outStats: res.outStats
     };
   }
@@ -925,7 +1222,7 @@
       ...(r ? r.p : { rot: 0, zoom: 1, ang: 0, ox: 0, oy: 0 }),
       enh: { ...baseEnh, on: true, gray: !!forceBW, inkSaver: !!forceBW }
     };
-    const res = await renderCardWithSafety(im, p, !!forceBW, W, H, { validateCrop: !!r, quality: 0.92 });
+    const res = await renderCardWithSafety(im, p, !!forceBW, W, H, { validateCrop: !!r, autoCorrectGeometry: true, quality: 0.92 });
     return res.outUrl;
   }
 
@@ -1125,6 +1422,7 @@
     canvasToBlob,
     boxBlur,
     enhancePixels,
+    cleanDocumentPixels,
     enhance,
     measurePixelStats,
     validateEnhancedOutput,
@@ -1137,6 +1435,9 @@
     autoDoc,
     autoAnalyzeParamsOnly,
     smartAutoCutParams,
+    padQuadNorm,
+    inspectCutAndZoomGeometry,
+    selfCorrectGeometry,
     analyzeQualityAndEnhanceParams,
     autoAnalyzeAndCropBlob,
     renderCardBlob,

@@ -648,11 +648,11 @@
     else if (th < -45) { rot = 3; ang = th + 90; }
     const odd = rot % 2 !== 0;
     const a = odd ? ih : iw, b = odd ? iw : ih, base = Math.min(W / a, H / b);
-    const s = Math.max(W / Math.max(1, L), H / Math.max(1, S)) * 1.02;
+    const s = Math.min(W / Math.max(1, L), H / Math.max(1, S)) * 0.99;
     const vx = r.cx * kx - iw / 2, vy = r.cy * ky - ih / 2, t = th * Math.PI / 180;
     const ux = s * (vx * Math.cos(t) - vy * Math.sin(t));
     const uy = s * (vx * Math.sin(t) + vy * Math.cos(t));
-    const p = { rot, ang, zoom: clamp(s / base, 0.2, 8), ox: -ux / W, oy: -uy / H };
+    const p = { rot, ang, zoom: clamp(s / base, 0.5, 2.2), ox: clamp(-ux / W, -0.45, 0.45), oy: clamp(-uy / H, -0.45, 0.45) };
 
     if (r.quad && r.skew > 0.055) {
       let qn = r.quad.map(([x, y]) => [clamp(x / w, 0, 1), clamp(y / h, 0, 1)]);
@@ -677,11 +677,11 @@
     if (Math.abs(a) > 45) { a = a > 0 ? a - 90 : a + 90; const t = Wr; Wr = Hr; Hr = t; }
     const m = Math.min(1, 2000 / Math.max(Wr, Hr));
     let W = Math.max(16, Math.round(Wr * m)), H = Math.max(16, Math.round(Hr * m));
-    const th = -a, t = th * Math.PI / 180, s = m * 1.015, base = Math.min(W / iw, H / ih);
+    const th = -a, t = th * Math.PI / 180, s = m * 0.99, base = Math.min(W / iw, H / ih);
     const vx = r.cx * kx - iw / 2, vy = r.cy * ky - ih / 2;
     const ux = s * (vx * Math.cos(t) - vy * Math.sin(t));
     const uy = s * (vx * Math.sin(t) + vy * Math.cos(t));
-    const p = { rot: 0, ang: th, zoom: clamp(s / base, 0.2, 8), ox: -ux / W, oy: -uy / H };
+    const p = { rot: 0, ang: th, zoom: clamp(s / base, 0.5, 2.2), ox: clamp(-ux / W, -0.45, 0.45), oy: clamp(-uy / H, -0.45, 0.45) };
     if (r.quad && r.skew > 0.055) {
       const qn = orderQuad(r.quad).map(([x, y]) => [clamp(x / w, 0, 1), clamp(y / h, 0, 1)]);
       const dTop = Math.hypot((qn[1][0] - qn[0][0]) * iw, (qn[1][1] - qn[0][1]) * ih);
@@ -1046,6 +1046,76 @@
     return { ok: true, areaFrac: Number(areaFrac.toFixed(3)), aspect: Number((topW / Math.max(1, sideH)).toFixed(3)) };
   }
 
+  /**
+   * Estimates dominant horizontal/vertical tilt angle in [-32..+32] degrees via Sobel edge orientation folding.
+   * Positive angleDeg means content is tilted clockwise; straightenDeg = -angleDeg rotates canvas upright.
+   */
+  function estimateTiltAngle(rgba, w, h) {
+    if (!rgba || w < 24 || h < 24 || rgba.length < w * h * 4) {
+      return { angleDeg: 0, straightenDeg: 0, confidence: 0, edgeCount: 0 };
+    }
+    let g = new Float32Array(w * h);
+    for (let i = 0, p = 0; i < w * h; i++, p += 4) {
+      g[i] = 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2];
+    }
+    // Pre-smooth with 5x5 blur so aliased/staircased digital edges resolve true continuous slope
+    g = boxBlurGray(g, w, h, 2);
+    const bins = new Float32Array(181); // -45.0 to +45.0 in 0.5 deg bins
+    const step = (w > 260 || h > 260) ? 2 : 1;
+    let edgeCount = 0;
+    for (let y = 4; y < h - 4; y += step) {
+      const r = y * w;
+      for (let x = 4; x < w - 4; x += step) {
+        const i = r + x;
+        const gx = (g[i + 1 - w] + 2 * g[i + 1] + g[i + 1 + w]) - (g[i - 1 - w] + 2 * g[i - 1] + g[i - 1 + w]);
+        const gy = (g[i - 1 + w] + 2 * g[i + w] + g[i + 1 + w]) - (g[i - 1 - w] + 2 * g[i - w] + g[i + 1 - w]);
+        const mag = Math.hypot(gx, gy);
+        if (mag < 16) continue;
+        edgeCount++;
+        // Edge tangent perpendicular to gradient
+        let a = Math.atan2(gx, -gy) * 180 / Math.PI;
+        a = ((a + 45) % 90 + 90) % 90 - 45;
+        const bi = clamp(Math.round((a + 45) * 2), 0, 180);
+        bins[bi] += mag;
+      }
+    }
+    if (edgeCount < 80) {
+      return { angleDeg: 0, straightenDeg: 0, confidence: 0, edgeCount };
+    }
+    // 5-tap circular-free local smoothing
+    const sm = new Float32Array(181);
+    const nonZero = [];
+    for (let b = 0; b <= 180; b++) {
+      const v =
+        (b > 1 ? bins[b - 2] * 0.10 : 0) +
+        (b > 0 ? bins[b - 1] * 0.22 : 0) +
+        bins[b] * 0.36 +
+        (b < 180 ? bins[b + 1] * 0.22 : 0) +
+        (b < 179 ? bins[b + 2] * 0.10 : 0);
+      sm[b] = v;
+      if (v > 0) nonZero.push(v);
+    }
+    nonZero.sort((a, b) => a - b);
+    const med = nonZero.length ? nonZero[Math.floor(nonZero.length * 0.5)] : 1;
+
+    // Search peak inside [-30 deg .. +30 deg] -> bins [30..150]
+    let bestBin = 90, bestVal = -1;
+    for (let b = 30; b <= 150; b++) {
+      if (sm[b] > bestVal) { bestVal = sm[b]; bestBin = b; }
+    }
+    const peakDeg = Number(((bestBin / 2) - 45).toFixed(1));
+    const ratio = bestVal / Math.max(1, med);
+    const confidence = Number((clamp((ratio - 1.35) / 2.6, 0, 1) * clamp(edgeCount / 160, 0, 1)).toFixed(3));
+    const shouldFix = Math.abs(peakDeg) >= 1.5 && Math.abs(peakDeg) <= 28 && confidence >= 0.40;
+    return {
+      angleDeg: shouldFix ? peakDeg : 0,
+      straightenDeg: shouldFix ? Number((-peakDeg).toFixed(1)) : 0,
+      rawPeakDeg: peakDeg,
+      confidence,
+      edgeCount
+    };
+  }
+
   return {
     otsuT,
     boxBlurGray,
@@ -1055,6 +1125,7 @@
     minRect,
     orderQuad,
     validateQuad,
+    estimateTiltAngle,
     detectCard,
     paramsFromRect,
     paramsUpright,

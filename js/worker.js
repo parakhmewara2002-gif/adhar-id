@@ -41,6 +41,7 @@ self.onmessage = async function (e) {
         const info = ImgOps.autoAnalyzeParamsOnly(bmp, msg.enhOpts);
         const safe = ImgOps.renderCanvasWithSafetySync(bmp, info.p, !!msg.forceBW, 1200, 757, {
           validateCrop: !!info.detected,
+          autoCorrectGeometry: true,
           targetRatio: 1.585
         });
         if (!safe.canvas) throw new Error(safe.enhMsg || "corrupt_source");
@@ -50,7 +51,9 @@ self.onmessage = async function (e) {
           id, ok: true, blob, ...info,
           detected: finalDetected, p: safe.p,
           enhStatus: safe.enhStatus, enhMsg: safe.enhMsg, enhReasons: safe.enhReasons,
-          cropRejected: safe.cropRejected, cropMsg: safe.cropMsg
+          cropRejected: safe.cropRejected, cropMsg: safe.cropMsg,
+          geoFixes: safe.geoFixes || info.geoFixes || [],
+          geoMsg: safe.geoMsg || info.geoMsg || ""
         });
       } finally {
         if (bmp && bmp.close) bmp.close();
@@ -62,6 +65,7 @@ self.onmessage = async function (e) {
         const rh = Math.max(160, Math.round(msg.outH || 757));
         const safe = ImgOps.renderCanvasWithSafetySync(bmp, msg.p, !!msg.forceBW, rw, rh, {
           validateCrop: !!(msg.p && msg.p.quad),
+          autoCorrectGeometry: !!msg.autoCorrectGeometry,
           targetRatio: rw / Math.max(16, rh)
         });
         if (!safe.canvas) throw new Error(safe.enhMsg || "corrupt_source");
@@ -69,7 +73,9 @@ self.onmessage = async function (e) {
         self.postMessage({
           id, ok: true, blob, p: safe.p,
           enhStatus: safe.enhStatus, enhMsg: safe.enhMsg, enhReasons: safe.enhReasons,
-          cropRejected: safe.cropRejected, cropMsg: safe.cropMsg
+          cropRejected: safe.cropRejected, cropMsg: safe.cropMsg,
+          geoFixes: safe.geoFixes || [],
+          geoMsg: safe.geoMsg || ""
         });
       } finally {
         if (bmp && bmp.close) bmp.close();
@@ -89,10 +95,10 @@ self.onmessage = async function (e) {
           ...(r ? r.p : { rot: 0, zoom: 1, ang: 0, ox: 0, oy: 0 }),
           enh: { ...baseEnh, on: true, gray: !!msg.forceBW, inkSaver: !!msg.forceBW }
         };
-        const safe = ImgOps.renderCanvasWithSafetySync(bmp, p, !!msg.forceBW, W, H, { validateCrop: !!r });
+        const safe = ImgOps.renderCanvasWithSafetySync(bmp, p, !!msg.forceBW, W, H, { validateCrop: !!r, autoCorrectGeometry: true });
         if (!safe.canvas) throw new Error(safe.enhMsg || "corrupt_source");
         const blob = await safe.canvas.convertToBlob({ type: "image/jpeg", quality: 0.92 });
-        self.postMessage({ id, ok: true, blob, enhStatus: safe.enhStatus, enhMsg: safe.enhMsg, cropRejected: safe.cropRejected });
+        self.postMessage({ id, ok: true, blob, enhStatus: safe.enhStatus, enhMsg: safe.enhMsg, cropRejected: safe.cropRejected, geoFixes: safe.geoFixes || [], geoMsg: safe.geoMsg || "" });
       } finally {
         if (bmp && bmp.close) bmp.close();
       }

@@ -99,11 +99,13 @@
           enhMsg: res.enhMsg || "",
           enhReasons: res.enhReasons || [],
           cropRejected: !!res.cropRejected,
-          cropMsg: res.cropMsg || ""
+          cropMsg: res.cropMsg || "",
+          geoFixes: res.geoFixes || [],
+          geoMsg: res.geoMsg || ""
         };
       } catch (e) {
         const im = imgEl || await ImgOps.loadHtmlImage(src);
-        return ImgOps.autoAnalyzeAndCropBlob(im, enhOpts, forceBW);
+        return ImgOps.autoAnalyzeAndCropBlob(im, enhOpts, forceBW, { autoCorrectGeometry: true });
       }
     });
   }
@@ -119,7 +121,9 @@
           enhMsg: res.enhMsg || "",
           enhReasons: res.enhReasons || [],
           cropRejected: !!res.cropRejected,
-          cropMsg: res.cropMsg || ""
+          cropMsg: res.cropMsg || "",
+          geoFixes: res.geoFixes || [],
+          geoMsg: res.geoMsg || ""
         };
       } catch (e) {
         const im = imgEl || await ImgOps.loadHtmlImage(src);
