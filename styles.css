@@ -1025,6 +1025,24 @@ html[data-print-color="grayscale"] .sheet,html[data-print-color="grayscale"] .np
 .npage.pass-text-only:not(.pass-keep-date) .dt{
   opacity:var(--ghost-opacity, .25);
 }
+.sheet.pass-text-only.pass-with-boxes .slot.empty.pass-guide-box{
+  opacity:max(.48, var(--ghost-opacity, .25));
+  background:rgba(248,250,252,.55);
+  border-color:#64748b;
+  padding:4px;
+}
+.pass-guide-inner{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+}
+.pass-guide-inner .pick{margin-top:2px;gap:4px}
+.pass-guide-inner .pick button{min-height:28px;padding:3px 8px;font-size:11.5px;border-radius:7px}
+.sheet.pass-text-only.pass-no-boxes .grid,
+.sheet.pass-text-only.pass-no-boxes .slot,
+.npage.pass-text-only.pass-no-boxes .ncell{
+  opacity:0 !important;
+  visibility:hidden !important;
+  pointer-events:none !important;
+}
 .ghost-ref-img{
   position:absolute;inset:0;width:100%;height:100%;object-fit:contain;
   opacity:var(--ghost-opacity, .25);pointer-events:none;z-index:1;

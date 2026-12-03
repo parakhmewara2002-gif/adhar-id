@@ -1,6 +1,6 @@
 # Test & Verification Report — Aadhaar Print Pro V2 Studio
 
-**Execution Timestamp:** `2026-12-03T06:59:38Z`  
+**Execution Timestamp:** `2026-12-03T09:51:44Z`  
 **Environment:** Node `v22.23.5`, `linux/arm64`, Chromium `142.0.7444.59` (`/usr/bin/chromium`, software rendering), `playwright-core`.
 
 ---
@@ -59,7 +59,7 @@
 12. `PASS [S14]` PDF Editor Pro: Metadata Inspector & Batch PDF Modal (`2250ms`) — `metaOk: true`, `batchModalOk: true`
 13. `PASS [S15]` Lazy Studio Modules: Scanner/OCR, Print Manager, Projects & PIN App Lock (`7841ms`) — `scannerOk: true`, `printScaleVal: "0.9804"`, `projectsOk: true`, `pinLockOk: true`
 14. `PASS [S16]` Extended Studio Hub, Print Queue, Cost Calculator & Hindi/English i18n (`3920ms`) — `hiHero: "आधार प्रिंट प्रो स्टूडियो"`, `barcodeSvgOk: true`, `templateOk: true`, `qualityLabOk: true`, `backupShaOk: true`
-15. `PASS [S17]` Second Pass Print / Text-Only Reprint workflow (`6698ms`) — `suggested: "aadhaar-cards-2026-12-02-text-only.pdf"`, `txlTransform: "translate(1mm, 0mm)"`, `slotVis: "hidden"`, `cellVis: "hidden"`, `txVis: "visible"`, `textOnlyPdfSize: 57521`, independent per-mode state verified across `ID Cards` & `Normal print`
+15. `PASS [S17]` Second Pass Print / Text-Only Reprint workflow (`15037ms`) — `suggested: "aadhaar-cards-2026-12-03-text-only.pdf"`, `txlTransform: "translate(1mm, 0mm)"`, `slotVis: "hidden"`, `cellVis: "hidden"`, `txVis: "visible"`, `box3Vis: {"count":4,"vis":"visible"}`, `withoutBoxScreen: {"slotVis":"hidden","txVis":"visible"}`, `textOnlyPdfSize: 55751`; verified independent per-mode state plus 0-photo blank-sheet **With Boxes (`4 Boxes`)** (`+ Box 3` aligned placement, onboard suppressed) & **Without Box** (`.pass-no-boxes` clean sheet + `-text-only.pdf` export)
 16. `PASS [S18]` Mobile touch selection, 2-finger pinch resize (photo & text) & Normal Print editing tool parity (`4971ms`) — verified 1-finger tap, 1-finger drag, 2-finger pinch resize on `.ncell-box`, `.tx`, and `.slot.has` without affecting sibling boxes or page zoom (`vvScale === 1`)
 17. `PASS [S19]` Desktop mouse click/drag/handle resize/rotate & keyboard inline text editing (`6823ms`) — verified `1280×860` non-touch mouse workflow (`S19`)
 18. `PASS [S20]` Smart Calibration, Landscape PDF, Ghost Opacity, Safe Area Warning, Feed Guide & Hindi/Eng OCR (`9810ms`) — verified ghost opacity CSS `--ghost-opacity: 0.6`, Paper Reinsertion Diagram (`Face-UP`, `bottom-first`), Landscape A4 (`297mm 210mm`, `--print-ox: 2.5mm`, `--print-oy: -1.5mm`) + `-text-only.pdf` download, Printable Area `.oob-warn` detection + pre-print warning modal + `Move Inside Safe Area` clamp resolution, Print Manager error correction calibration + `printer-calibration-portrait.pdf` export, and Scanner Hindi/English OCR honest `Model Missing` status + `→ Normal Text Box` transfer (`नमस्ते India 100%`)

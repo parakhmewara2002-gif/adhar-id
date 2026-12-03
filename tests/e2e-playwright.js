@@ -1489,15 +1489,52 @@ async function run() {
       const dlNp = await dlNpPromise;
       assert(dlNp.suggestedFilename().includes("-text-only.pdf"), "Normal text-only PDF filename valid");
 
+      // Also verify Aadhaar 2nd Pass with 0 uploaded photos: 4 Boxes (With Boxes) AND Without Box
+      await page.getByRole("tab", { name: /ID Cards/i }).click();
+      await page.locator(".pane:not(.pane-off)").getByRole("button", { name: /^Reset$/i }).click();
+      await page.waitForFunction(() => document.querySelectorAll(".slot.has").length === 0);
+      const printTabA = page.getByRole("tab", { name: /Print & Check/i });
+      if ((await printTabA.getAttribute("aria-selected")) !== "true") await printTabA.click();
+      await page.getByRole("button", { name: "4 Boxes" }).click();
+      await page.waitForFunction(() => document.querySelectorAll(".sheet.pass-text-only.pass-with-boxes .slot.empty.pass-guide-box").length === 4);
+      const blankOnboardHidden = await page.evaluate(() => !document.querySelector(".pane:not(.pane-off) .onboard"));
+      assert(blankOnboardHidden, "Onboarding banner hidden in 2nd Pass even with 0 photos");
+      await page.getByRole("button", { name: "+ Box 3" }).click();
+      await page.getByLabel("Text content").fill("BOX 3 SECOND PASS");
+      const box3Vis = await page.evaluate(() => {
+        const slots = document.querySelectorAll(".sheet.pass-text-only.pass-with-boxes .slot");
+        return { count: slots.length, vis: slots[2] ? getComputedStyle(slots[2]).visibility : null };
+      });
+      assert.strictEqual(box3Vis.count, 4, "4 guide boxes shown in 2nd pass With Boxes mode");
+      assert.strictEqual(box3Vis.vis, "visible", "Guide boxes visible on screen in With Boxes mode");
+
+      if ((await printTabA.getAttribute("aria-selected")) !== "true") await printTabA.click();
+      await page.getByRole("button", { name: "Without Box" }).click();
+      await page.waitForSelector(".sheet.pass-text-only.pass-no-boxes");
+      const withoutBoxScreen = await page.evaluate(() => {
+        const s = document.querySelector(".sheet.pass-text-only.pass-no-boxes .slot");
+        const tx = document.querySelector(".sheet.pass-text-only.pass-no-boxes .tx");
+        return { slotVis: s ? getComputedStyle(s).visibility : null, txVis: tx ? getComputedStyle(tx).visibility : null };
+      });
+      assert.strictEqual(withoutBoxScreen.slotVis, "hidden", "Card boxes hidden on screen in Without Box mode");
+      assert.strictEqual(withoutBoxScreen.txVis, "visible", "Text remains visible on screen in Without Box mode");
+      const dlNoBoxProm = page.waitForEvent("download");
+      await page.locator(".pane:not(.pane-off)").getByRole("button", { name: /PDF Save/i }).click();
+      const dlNoBox = await dlNoBoxProm;
+      assert(dlNoBox.suggestedFilename().includes("-text-only.pdf"), "Without-box 2nd pass PDF exported with 0 photos");
+      await page.getByRole("button", { name: /With Boxes/i }).click();
+
       // Switch back cleanly to Pass 1 in both sub-modes
       const printTabN = page.getByRole("tab", { name: /Print & Check/i });
+      if ((await printTabN.getAttribute("aria-selected")) !== "true") await printTabN.click();
+      await page.getByRole("tab", { name: /Normal print/i }).click();
       if ((await printTabN.getAttribute("aria-selected")) !== "true") await printTabN.click();
       await page.locator(".pane:not(.pane-off)").getByRole("button", { name: /Full Print \(Pass 1\)/i }).click();
       await page.getByRole("tab", { name: /ID Cards/i }).click();
       if ((await printTabN.getAttribute("aria-selected")) !== "true") await printTabN.click();
       await page.locator(".pane:not(.pane-off)").getByRole("button", { name: /Full Print \(Pass 1\)/i }).click();
       await page.waitForFunction(() => !document.querySelector(".pass-text-only"));
-      return { suggested, txlTransform, printStyles, npPrintVis, textOnlyPdfSize: pdfBytes.length };
+      return { suggested, txlTransform, printStyles, npPrintVis, box3Vis, withoutBoxScreen, textOnlyPdfSize: pdfBytes.length };
     });
 
     // S18: One-Finger Selection, Drag, Two-Finger Pinch Resize & Aadhaar Editing Tool Parity in Normal Print

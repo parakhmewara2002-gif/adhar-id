@@ -359,7 +359,7 @@
     );
   });
 
-  const Slot = memo(function Slot({ label, item, bw, bh, cut, sel, drag, off, oob, idx, bwMode, maskId, onFiles, onRotate, onClear, onEdit, onSelect }) {
+  const Slot = memo(function Slot({ label, item, bw, bh, cut, sel, drag, off, oob, idx, bwMode, maskId, passTextOnly, onAddText, onFiles, onRotate, onClear, onEdit, onSelect }) {
     const inp = useRef(null), cam = useRef(null), spinT = useRef(0);
     const [spin, setSpin] = useState(false);
     useEffect(() => () => clearTimeout(spinT.current), []);
@@ -387,6 +387,18 @@
     };
 
     if (!item) {
+      if (passTextOnly) {
+        return h("div", { className: "slot empty pass-guide-box" + (off ? " off" : "") + (cut ? " cut" : ""), style: dim, ...drop },
+          h("div", { className: "pass-guide-inner" },
+            h("b", null, "Box " + (idx + 1) + " · " + label),
+            h("div", { className: "pick" },
+              onAddText && h("button", { type: "button", className: "sm p", "aria-label": "Add text in Box " + (idx + 1), onClick: () => onAddText(idx) }, "+ Text"),
+              h("button", { type: "button", className: "sm", "aria-label": label + " Ref Photo", onClick: pick }, I.image || null, "+ Photo")
+            )
+          ),
+          input, camInput
+        );
+      }
       return h("div", { className: "slot empty" + (off ? " off" : ""), style: dim, ...drop },
         h("div", null,
           h("b", null, label),
@@ -603,6 +615,7 @@
     const [passA, setPassA] = useState(() => ({
       textOnly: false,
       includeDate: false,
+      boxGuide: S.passBoxGuideA !== false,
       ox: num(S.passOxA, -10, 10, 0),
       oy: num(S.passOyA, -10, 10, 0),
       ghostOpacity: num(S.ghostOpacityA, 0, 0.85, 0.25)
@@ -610,6 +623,7 @@
     const [passN, setPassN] = useState(() => ({
       textOnly: false,
       includeDate: false,
+      boxGuide: S.passBoxGuideN !== false,
       ox: num(S.passOxN, -10, 10, 0),
       oy: num(S.passOyN, -10, 10, 0),
       ghostOpacity: num(S.ghostOpacityN, 0, 0.85, 0.25)
@@ -953,10 +967,11 @@
         theme, n, bw, gx, gy, mx, dw, sizeLock, autoOn, tab, aadhaarMode, np, cut, locked,
         showDate, dateMode, customDate, bwInkSaver, showRuler100, calMm,
         passOxA: passA.ox, passOyA: passA.oy, passOxN: passN.ox, passOyN: passN.oy,
-        ghostOpacityA: passA.ghostOpacity, ghostOpacityN: passN.ghostOpacity
+        ghostOpacityA: passA.ghostOpacity, ghostOpacityN: passN.ghostOpacity,
+        passBoxGuideA: passA.boxGuide, passBoxGuideN: passN.boxGuide
       });
       if (!ok) setErrBanner("Browser storage full hai — settings save nahi ho paayin.");
-    }, [theme, n, bw, gx, gy, mx, dw, sizeLock, autoOn, tab, aadhaarMode, np, cut, locked, showDate, dateMode, customDate, bwInkSaver, showRuler100, calMm, passA.ox, passA.oy, passN.ox, passN.oy, passA.ghostOpacity, passN.ghostOpacity]);
+    }, [theme, n, bw, gx, gy, mx, dw, sizeLock, autoOn, tab, aadhaarMode, np, cut, locked, showDate, dateMode, customDate, bwInkSaver, showRuler100, calMm, passA.ox, passA.oy, passN.ox, passN.oy, passA.ghostOpacity, passN.ghostOpacity, passA.boxGuide, passN.boxGuide]);
 
     useEffect(() => {
       const ok = St.saveStamps(stamps);
@@ -2393,19 +2408,23 @@
     const npPages = [];
     for (let i = 0; i < npItems.length; i += npPer) npPages.push(npItems.slice(i, i + npPer));
 
-    const addText = preset => {
+    const addText = (preset, posOverride) => {
       const id = ++txId.current;
       const defaultPage = isNormalActive
         ? Math.min(Math.max(0, npPages.length - 1), Math.floor(Math.max(0, npSel) / npPer))
         : (sel >= 0 ? Math.floor(sel / perPage) : 0);
+      const maxP = isNormalActive ? Math.max(0, npPages.length - 1) : Math.max(0, numPages - 1);
+      const pageNum = (posOverride && typeof posOverride.page === "number")
+        ? Math.max(0, Math.min(maxP, posOverride.page))
+        : (isNormalActive ? defaultPage : Math.min(maxP, defaultPage));
       const box = {
         id,
         tab: isNormalActive ? "n" : "a",
-        page: isNormalActive ? defaultPage : Math.min(numPages - 1, defaultPage),
+        page: pageNum,
         t: preset && preset.t ? preset.t : "",
-        x: 20,
-        y: isNormalActive ? 20 : (cnt <= 2 ? 78 : 138),
-        sz: (preset && preset.sz) || 14,
+        x: (posOverride && typeof posOverride.x === "number") ? posOverride.x : 20,
+        y: (posOverride && typeof posOverride.y === "number") ? posOverride.y : (isNormalActive ? 20 : (cnt <= 2 ? 78 : 138)),
+        sz: (posOverride && posOverride.sz) || (preset && preset.sz) || 14,
         b: !!(preset && preset.b),
         font: (preset && preset.font) || "sans",
         color: (preset && preset.color) || "#000000"
@@ -2416,6 +2435,31 @@
       setSecA("text");
       setTimeout(() => { if (txInp.current) txInp.current.focus(); }, 60);
     };
+
+    const addTextInSlot = slotIdx => {
+      const i = Math.max(0, Math.min(cnt - 1, slotIdx));
+      const pIdx = Math.floor(i / perPage);
+      const localIdx = i % perPage;
+      const col = localIdx % colsU;
+      const r = Math.floor(localIdx / colsU);
+      const gl = (pageW - (colsU * bw + (colsU - 1) * gx)) / 2;
+      const bwi = bw + (dw[i] || 0);
+      const bhi = bwi * BH0 / BW0;
+      const it = items[i];
+      const slotX = gl + col * (bw + gx) + (bw - bwi) / 2 + ((it && it.dx) || 0);
+      const slotY = TOP + r * (bh + gy) + (bh - bhi) / 2 + ((it && it.dy) || 0);
+      addText(null, {
+        page: pIdx,
+        x: r1(Math.max(2, slotX + 4)),
+        y: r1(Math.max(2, slotY + 4)),
+        sz: 12
+      });
+    };
+    const addTextInSlotRef = useRef(addTextInSlot);
+    addTextInSlotRef.current = addTextInSlot;
+    const onSlotAddText = useCallback(idx => {
+      if (addTextInSlotRef.current) addTextInSlotRef.current(idx);
+    }, []);
 
     const setTx = (id, f) => {
       const patch = isNormalActive ? patchN : patchA;
@@ -2920,6 +2964,8 @@
           oob: oobIdSet.has("card-" + i),
           bwMode: bwInkSaver,
           maskId: maskIdPreview,
+          passTextOnly: !!passA.textOnly,
+          onAddText: onSlotAddText,
           onFiles: onSlotFiles,
           onRotate: onSlotRotate,
           onClear: onSlotClear,
@@ -2936,7 +2982,7 @@
           h("div", { className: "wrap", style: { width: sheetPx * scale, height: sheetHPx * scale } },
             h("div", { className: "scaler" + (isLandscape ? " landscape" : ""), style: { transform: "scale(" + scale + ")" } },
               h("div", {
-                className: "sheet" + (isLandscape ? " landscape" : "") + (passA.textOnly ? (" pass-text-only" + (passA.includeDate ? " pass-keep-date" : "")) : ""),
+                className: "sheet" + (isLandscape ? " landscape" : "") + (passA.textOnly ? (" pass-text-only" + (passA.includeDate ? " pass-keep-date" : "") + (passA.boxGuide === false ? " pass-no-boxes" : " pass-with-boxes")) : ""),
                 style: passA.textOnly ? { "--ghost-opacity": String(passA.ghostOpacity ?? 0.25) } : undefined
               },
                 passA.textOnly && ghostRefA && h("img", { className: "ghost-ref-img", src: ghostRefA, alt: "" }),
@@ -3025,6 +3071,38 @@
         curPass.textOnly && h("div", { className: "studio-panel", style: { padding: "8px 10px" } },
           h("div", { className: "note", style: { fontWeight: 600, color: "var(--accent)" } },
             tr("passHint", "2nd Pass active: Cards/Ref shown as screen ghost guides; Print & PDF output ONLY text overlays.")
+          ),
+          h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 } },
+            h("span", { style: { fontSize: 12, fontWeight: 600 } }, "Layout Boxes:"),
+            h("div", { className: "btn-group", role: "group", "aria-label": (isA ? "Aadhaar " : "Normal ") + "2nd pass box guide mode" },
+              h("button", {
+                className: "sm " + (curPass.boxGuide !== false ? "p" : ""),
+                "aria-pressed": curPass.boxGuide !== false,
+                onClick: () => setCurPass(o => ({ ...o, boxGuide: true }))
+              }, isA ? "With Boxes (" + cnt + ")" : "With Boxes"),
+              h("button", {
+                className: "sm " + (curPass.boxGuide === false ? "p" : ""),
+                "aria-pressed": curPass.boxGuide === false,
+                onClick: () => setCurPass(o => ({ ...o, boxGuide: false }))
+              }, "Without Box")
+            ),
+            isA && curPass.boxGuide !== false && h("div", { className: "btn-group", role: "group", "aria-label": "2nd pass Aadhaar box count" },
+              [2, 4, 6, 8].map(numB => h("button", {
+                key: numB,
+                className: "sm " + (cnt === numB ? "p" : ""),
+                "aria-pressed": cnt === numB,
+                disabled: sizeLock,
+                onClick: () => commitA(d => ({ ...d, n: numB }))
+              }, numB === 4 ? "4 Boxes" : String(numB)))
+            )
+          ),
+          isA && curPass.boxGuide !== false && h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5 } },
+            h("span", { style: { fontSize: 12, fontWeight: 600 } }, "Place Text:"),
+            Array.from({ length: Math.min(cnt, 8) }, (_, bIdx) => h("button", {
+              key: bIdx,
+              className: "sm",
+              onClick: () => addTextInSlot(bIdx)
+            }, "+ Box " + (bIdx + 1)))
           ),
           h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 } },
             h("span", { style: { fontSize: 12, fontWeight: 600 } }, "Ghost Opacity: " + gPct + "%"),
@@ -3255,7 +3333,7 @@
         h("div", { className: "nwrap", style: { width: sheetPx * scale, height: sheetHPx * scale } },
           h("div", { className: "nscaler" + (isLandscape ? " landscape" : ""), style: { transform: "scale(" + scale + ")" } },
             h("div", {
-              className: "npage" + (isLandscape ? " landscape" : "") + (passN.textOnly ? (" pass-text-only" + (passN.includeDate ? " pass-keep-date" : "")) : ""),
+              className: "npage" + (isLandscape ? " landscape" : "") + (passN.textOnly ? (" pass-text-only" + (passN.includeDate ? " pass-keep-date" : "") + (passN.boxGuide === false ? " pass-no-boxes" : " pass-with-boxes")) : ""),
               style: passN.textOnly ? { "--ghost-opacity": String(passN.ghostOpacity ?? 0.25) } : undefined
             },
               passN.textOnly && ghostRefN && h("img", { className: "ghost-ref-img", src: ghostRefN, alt: "" }),
@@ -4067,7 +4145,7 @@
               h("button", { className: "sm p", onClick: clampOutOfBounds }, "Move Inside Safe Area")
             ),
             !isNormalSub ? h(React.Fragment, null,
-              !hasAny && h("div", { className: "onboard" },
+              !hasAny && !passA.textOnly && h("div", { className: "onboard" },
                 h("div", { className: "onboard-head" },
                   h("h2", null, "Kaise shuru karein"),
                   h("span", { className: "brand-badge" }, "100% Offline & Private")
