@@ -1,0 +1,18 @@
+{
+  "name": "aadhaar-print-pro-v2",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Offline-first Aadhaar Print Pro V2, A4 Photo Print, and Vector PDF Editor Studio",
+  "scripts": {
+    "check": "node tests/check-syntax.js",
+    "test": "node tests/run-tests.js",
+    "test:e2e": "node tests/e2e-playwright.js",
+    "test:all": "npm run check && npm test && npm run test:e2e"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.50.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
