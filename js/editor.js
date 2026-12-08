@@ -507,7 +507,7 @@
       } catch (e) { res = null; }
       if (!res || !res.detected) {
         setMsg("Edge / kinara clear nahi mila — haath se seedha karein ya '4 Kone' set karein.");
-        return;
+        return null;
       }
       pushEdUndo();
       setMsg((res.flipped180 ? "Smart Auto Cut + 180° seedha ✓" : "Smart Auto Cut lag gaya ✓") + (res.enhMetrics ? (" · " + res.enhMetrics.verdict) : ""));
@@ -523,6 +523,76 @@
         setP(q => ({ ...q, quad: null, enh: rp.enh || { ...(q.enh || ENH_OFF), on: true } }));
         goTo({ rot: rp.rot, ang: rp.ang, zoom: rp.zoom, ox: rp.ox, oy: rp.oy }, 320);
       }
+      return res;
+    };
+
+    // Current crop without enhancement, so analysis looks at what will actually be printed
+    const viewCanvas = view => {
+      const c = document.createElement("canvas");
+      c.width = 480; c.height = Math.max(24, Math.round(480 / ratio));
+      ImgOps.drawCard(c.getContext("2d", { willReadFrequently: true }), img, c.width, c.height,
+        { ...view, enh: null, peek: true }, false, false);
+      return c;
+    };
+
+    const analyze = () => ImgOps.analyzeQualityAndEnhanceParams(
+      viewCanvas({ ...pRef.current, quad: useQuad ? quadRef.current : null }), { allowWhiteBg: false });
+
+    const tiltFix = view => {
+      if (!window.AdahCV || !window.AdahCV.estimateTiltAngle) return 0;
+      const c = viewCanvas(view);
+      const x = Math.round(c.width * 0.1), y = Math.round(c.height * 0.1);
+      const w = c.width - 2 * x, h2 = c.height - 2 * y;
+      const t = window.AdahCV.estimateTiltAngle(c.getContext("2d").getImageData(x, y, w, h2).data, w, h2);
+      return t.straightenDeg || 0;
+    };
+
+    const autoStraighten = () => {
+      if (!img) return;
+      stopTw();
+      const d = tiltFix({ ...pRef.current, quad: null });
+      if (!d) { setMsg("Photo seedhi lag rahi hai (ya kinare saaf nahi hain)."); return; }
+      pushEdUndo();
+      setP(q => ({ ...q, ang: Math.max(-45, Math.min(45, r1(q.ang + d))) }));
+      setMsg("Auto Seedha: " + r1(d) + "° ghumaya ✓");
+    };
+
+    const smartFix = () => {
+      if (!img) return;
+      stopTw();
+      const cut = autoFit();
+      let view, straight = 0;
+      if (cut) {
+        view = { ...cut.p, quad: cut.p.quad || null };
+      } else {
+        pushEdUndo();
+        view = { ...pRef.current, quad: useQuad ? quadRef.current : null };
+        if (!useQuad) {
+          straight = tiltFix(view);
+          if (straight) {
+            view.ang = Math.max(-45, Math.min(45, r1(view.ang + straight)));
+            setP(q => ({ ...q, ang: view.ang }));
+          }
+        }
+      }
+      const res = ImgOps.analyzeQualityAndEnhanceParams(viewCanvas(view), { allowWhiteBg: false });
+      setP(q => ({ ...q, enh: res.params }));
+      const warn = [];
+      if (Math.max(img.naturalWidth, img.naturalHeight) < 900) warn.push("resolution kam hai");
+      if (res.metrics.sharpnessScore < 7.5) warn.push("photo dhundhli hai");
+      setMsg("AI Smart Fix ✓ " + (cut ? "crop + " : (straight ? "seedha + " : "kinara nahi mila, ")) + res.metrics.verdict +
+        (warn.length ? " · Dhyan dein: " + warn.join(", ") + ", ho sake to dobara photo lein" : ""));
+    };
+
+    // One-tap presets keep their look but adjust to how dark or bright this photo is
+    const applyPreset = base => {
+      pushEdUndo();
+      const a = img ? analyze().params : null;
+      setE(a ? {
+        ...base,
+        bright: a.bright < 0 ? a.bright : Math.max(base.bright, a.bright),
+        shadowGamma: a.shadowGamma
+      } : base);
     };
 
     const nudgeActiveCorner = (dx, dy) => {
@@ -612,6 +682,9 @@
           ),
 
       h("div", { className: "ed-scroll" },
+      h("div", { className: "edr" },
+        h("button", { className: "p", style: { flex: 1 }, disabled: !img, onClick: smartFix }, I.sparkle || null, "AI Smart Fix (sab ek saath)")
+      ),
       mode === "quad" && h(React.Fragment, null,
         h("div", { className: "edr" },
           h("button", { className: "p", onClick: () => setMode("crop") }, I.check || null, "Preview dekhein"),
@@ -659,6 +732,7 @@
         ),
         h("div", { className: "edr" },
           h("button", { onClick: autoFit }, I.bolt || null, "Auto crop"),
+          h("button", { onClick: autoStraighten }, "Auto Seedha"),
           h("button", { onClick: reset }, "Reset"),
           h("button", { onClick: popEdUndo, disabled: !edHist.length }, I.undo || null, "Undo")
         )
@@ -723,9 +797,9 @@
                 setMsg("Smart Quality (" + res.metrics.verdict + "): Sharp " + res.params.sharp + ", Contrast " + res.params.contrast);
               }
             }, "Smart Quality"),
-            h("button", { className: "sm", onClick: () => { pushEdUndo(); setE({ ...ENH_OFF, on: true, sharp: 2.0, contrast: 1.18, bright: 4, whiteBgClean: false, gray: false, inkSaver: false }); } }, "Doc Clean"),
-            h("button", { className: "sm", onClick: () => { pushEdUndo(); setE({ ...ENH_OFF, on: true, sharp: 2.4, contrast: 1.24, bright: 8, whiteBgClean: true, gray: false, inkSaver: false }); } }, "White BG+"),
-            h("button", { className: "sm", onClick: () => { pushEdUndo(); setE({ ...ENH_OFF, on: true, sharp: 2.0, contrast: 1.30, bright: 8, gray: true, inkSaver: true }); } }, "B&W Print")
+            h("button", { className: "sm", onClick: () => applyPreset({ ...ENH_OFF, on: true, sharp: 2.0, contrast: 1.18, bright: 4, whiteBgClean: false, gray: false, inkSaver: false }) }, "Doc Clean"),
+            h("button", { className: "sm", onClick: () => applyPreset({ ...ENH_OFF, on: true, sharp: 2.4, contrast: 1.24, bright: 8, whiteBgClean: true, gray: false, inkSaver: false }) }, "White BG+"),
+            h("button", { className: "sm", onClick: () => applyPreset({ ...ENH_OFF, on: true, sharp: 2.0, contrast: 1.30, bright: 8, gray: true, inkSaver: true }) }, "B&W Print")
           ),
           h("div", { className: "edr" }, h("span", null, "Sharp: " + en.sharp.toFixed(1)),
             h("input", { "aria-label": "Sharpness", type: "range", min: 0, max: 4, step: 0.1, value: en.sharp, onPointerDown: pushEdUndo, onChange: e => setE({ sharp: +e.target.value }) })),
