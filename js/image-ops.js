@@ -938,14 +938,11 @@
         drawCard(sctx, img, sw, sh, { ...p, enh: null, peek: true }, false, false);
         const rgba = sctx.getImageData(0, 0, sw, sh).data;
         const info = CV.analyzeCard(rgba, sw, sh);
-        if (info.upsideDown) {
-          p.rot = ((p.rot || 0) + 2) % 4;
-          flipped180 = true;
-          const uprightFace = CV.detectFaceRegion ? CV.detectFaceRegion(rgba, sw, sh, info.side, false) : info.faceRegion;
-          faceRegion = uprightFace;
-        } else {
-          faceRegion = info.faceRegion || null;
-        }
+        // Never turn a card over automatically: the upside-down guess flipped upright cards.
+        // The user rotates 180 degrees by hand when a photo really is inverted.
+        faceRegion = info.upsideDown
+          ? (CV.detectFaceRegion ? CV.detectFaceRegion(rgba, sw, sh, info.side, false) : null)
+          : (info.faceRegion || null);
         side = info.side;
         confidence = info.confidence;
       } catch (e) {}
