@@ -528,6 +528,111 @@
     return morph(morph(inside, w, h, false), w, h, true);
   }
 
+  // Separates the held/placed object from its surroundings by learning the colours of
+  // the centre versus the border, then fits the tightest four-sided outline around it.
+  function segmentSubjectQuad(rgba, w, h, mag) {
+    const n = w * h;
+    const bin = new Uint16Array(n);
+    for (let i = 0; i < n; i++) bin[i] = ((rgba[4 * i] >> 4) << 8) | ((rgba[4 * i + 1] >> 4) << 4) | (rgba[4 * i + 2] >> 4);
+    let mask = new Uint8Array(n);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      mask[y * w + x] = (x > w * 0.18 && x < w * 0.82 && y > h * 0.18 && y < h * 0.82) ? 1 : 0;
+    }
+    const border = (x, y) => x < w * 0.06 || x > w * 0.94 || y < h * 0.04 || y > h * 0.96;
+    const prob = new Float32Array(n);
+    for (let it = 0; it < 6; it++) {
+      const fg = new Float32Array(4096), bg = new Float32Array(4096);
+      let nf = 0, nb = 0;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (mask[i]) { fg[bin[i]]++; nf++; }
+        else if (it > 0 || border(x, y)) { bg[bin[i]]++; nb++; }
+      }
+      if (!nf || !nb) return null;
+      for (let i = 0; i < n; i++) {
+        const a = fg[bin[i]] / nf, b = bg[bin[i]] / nb;
+        prob[i] = a / (a + b + 1e-9);
+      }
+      const smooth = boxBlurGray(prob, w, h, Math.max(1, Math.round(w / 120)), new Float32Array(n));
+      for (let i = 0; i < n; i++) mask[i] = smooth[i] > 0.5 ? 1 : 0;
+    }
+    // Opening removes thin bridges (fingers, shelf lines), then keep the largest region
+    let tmp = new Uint8Array(n), open = new Uint8Array(n);
+    morph(mask, w, h, false, tmp); morph(tmp, w, h, false, open);
+    morph(open, w, h, false, tmp); morph(tmp, w, h, true, open);
+    morph(open, w, h, true, tmp); morph(tmp, w, h, true, open);
+    const seen = new Uint8Array(n), stack = new Int32Array(n);
+    let best = null;
+    for (let i = 0; i < n; i++) {
+      if (!open[i] || seen[i]) continue;
+      let sp = 0;
+      const px = [];
+      stack[sp++] = i; seen[i] = 1;
+      while (sp) {
+        const k = stack[--sp];
+        px.push(k);
+        const x = k % w;
+        for (const j of [x > 0 ? k - 1 : -1, x < w - 1 ? k + 1 : -1, k - w, k + w]) {
+          if (j >= 0 && j < n && open[j] && !seen[j]) { seen[j] = 1; stack[sp++] = j; }
+        }
+      }
+      if (!best || px.length > best.length) best = px;
+    }
+    if (!best || best.length < n * 0.12 || best.length > n * 0.92) return null;
+    const tol = Math.max(1.5, w / 120);
+    // Fit one straight line to each side; points from fingers or background leaks are outvoted
+    const left = new Array(h).fill(w), right = new Array(h).fill(-1), top = new Array(w).fill(h), bottom = new Array(w).fill(-1);
+    for (const k of best) {
+      const x = k % w, y = (k / w) | 0;
+      if (x < left[y]) left[y] = x;
+      if (x > right[y]) right[y] = x;
+      if (y < top[x]) top[x] = y;
+      if (y > bottom[x]) bottom[x] = y;
+    }
+    // Each side is returned as [slope, offset] of position = slope * along + offset
+    const side = (arr, empty) => {
+      const used = [];
+      for (let i = 0; i < arr.length; i++) if (arr[i] !== empty) used.push([i, arr[i]]);
+      if (used.length < 20) return null;
+      const cut = Math.round(used.length * 0.08);
+      const pts = used.slice(cut, used.length - cut);
+      const m = pts.length;
+      let pick = null, votes = -1;
+      for (let i = 0; i < 300; i++) {
+        const p = pts[(i * 37) % m], q = pts[(i * 91 + (m >> 1)) % m];
+        if (Math.abs(p[0] - q[0]) < m * 0.2) continue;
+        const sl = (q[1] - p[1]) / (q[0] - p[0]), off = p[1] - sl * p[0];
+        if (Math.abs(sl) > 0.6) continue;
+        let v = 0;
+        for (const t of pts) if (Math.abs(t[1] - sl * t[0] - off) <= tol) v++;
+        if (v > votes) { votes = v; pick = [sl, off]; }
+      }
+      if (!pick || votes < m * 0.3) return null;
+      let sx = 0, sy = 0, sxx = 0, sxy = 0, c = 0;
+      for (const t of pts) {
+        if (Math.abs(t[1] - pick[0] * t[0] - pick[1]) > tol) continue;
+        sx += t[0]; sy += t[1]; sxx += t[0] * t[0]; sxy += t[0] * t[1]; c++;
+      }
+      const sl = (c * sxy - sx * sy) / Math.max(1e-9, c * sxx - sx * sx);
+      return [sl, (sy - sl * sx) / c];
+    };
+    const L = side(left, w), R = side(right, -1), T = side(top, h), B = side(bottom, -1);
+    if (!L || !R || !T || !B) return null;
+    // x = a*y + b meets y = c*x + d
+    const meet = (v, z) => {
+      const y = (z[0] * v[1] + z[1]) / (1 - z[0] * v[0]);
+      return [clamp(v[0] * y + v[1], 0, w - 1), clamp(y, 0, h - 1)];
+    };
+    const quad = [meet(L, T), meet(R, T), meet(R, B), meet(L, B)];
+    if (!isConvexQuad(quad)) return null;
+    const area = polyArea(quad);
+    if (area < n * 0.12 || area > n * 0.94) return null;
+    const fill = Math.min(area, best.length) / Math.max(area, best.length);
+    if (fill < 0.8) return null;
+    const sk = computeSkew(quad);
+    return { ...minRect(hullOf(quad)), quad, skew: sk.skew, score: fill, rectness: fill, quadness: fill, solidity: fill, edgeSup: quadEdgeSupport(quad, mag, w, h) };
+  }
+
   function detectCard(input, w, h, prior) {
     if (!input || w < 8 || h < 8) return null;
     if (prior === undefined) prior = 1.585;
@@ -633,7 +738,13 @@
     const enc = edgeEnclosedMask(mag, w, h);
     evalMask(enc, w, h, prior, mag, bestRef, scratch);
 
-    return (bestRef.best && bestRef.best.score >= thresh) ? bestRef.best : null;
+    const found = (bestRef.best && bestRef.best.score >= thresh) ? bestRef.best : null;
+    // Prefer the colour-separated outline when the threshold result is weak and its edges fit worse
+    if (isRGBA && (!found || found.score < 0.5)) {
+      const seg = segmentSubjectQuad(input, w, h, mag);
+      if (seg && seg.edgeSup >= 0.55 && (!found || seg.edgeSup > found.edgeSup + 0.05 || (seg.solidity >= 0.93 && found.solidity < 0.93))) return seg;
+    }
+    return found;
   }
 
   function paramsFromRect(r, w, h, iw, ih) {

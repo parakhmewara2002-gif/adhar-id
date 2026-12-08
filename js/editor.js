@@ -580,7 +580,7 @@
       const warn = [];
       if (Math.max(img.naturalWidth, img.naturalHeight) < 900) warn.push("resolution kam hai");
       if (res.metrics.sharpnessScore < 7.5) warn.push("photo dhundhli hai");
-      setMsg("AI Smart Fix ✓ " + (cut ? "crop + " : (straight ? "seedha + " : "kinara nahi mila, ")) + res.metrics.verdict +
+      setMsg("Smart Auto Cut ✓ " + (cut ? "crop + " : (straight ? "seedha + " : "kinara nahi mila, ")) + res.metrics.verdict +
         (warn.length ? " · Dhyan dein: " + warn.join(", ") + ", ho sake to dobara photo lein" : ""));
     };
 
@@ -683,7 +683,7 @@
 
       h("div", { className: "ed-scroll" },
       h("div", { className: "edr" },
-        h("button", { className: "p", style: { flex: 1 }, disabled: !img, onClick: smartFix }, I.sparkle || null, "AI Smart Fix (sab ek saath)")
+        h("button", { className: "p", style: { flex: 1 }, disabled: !img, onClick: smartFix }, I.sparkle || null, "Smart Auto Cut (sab automatic)")
       ),
       mode === "quad" && h(React.Fragment, null,
         h("div", { className: "edr" },
@@ -731,7 +731,6 @@
           h("button", { onClick: fill }, "Box bhar do")
         ),
         h("div", { className: "edr" },
-          h("button", { onClick: autoFit }, I.bolt || null, "Auto crop"),
           h("button", { onClick: autoStraighten }, "Auto Seedha"),
           h("button", { onClick: reset }, "Reset"),
           h("button", { onClick: popEdUndo, disabled: !edHist.length }, I.undo || null, "Undo")
