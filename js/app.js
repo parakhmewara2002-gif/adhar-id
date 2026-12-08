@@ -1039,6 +1039,7 @@
     // Autosave layout & text metadata for session recovery + mark dirty closure safely
     useEffect(() => {
       const hasWork = items.some(Boolean) || npItems.length > 0 || textsA.length > 0 || textsN.length > 0;
+      if (recoverPrompt && !hasWork) return;
       const t = setTimeout(() => {
         try {
           const snapshot = {
@@ -1052,7 +1053,7 @@
         } catch (e) {}
       }, 450);
       return () => clearTimeout(t);
-    }, [items, npItems, textsA, textsN, tab, aadhaarMode, n, bw, gx, gy, mx, calMm, showDate, dateMode, customDate, bwInkSaver, cut, np]);
+    }, [items, npItems, textsA, textsN, tab, aadhaarMode, n, bw, gx, gy, mx, calMm, showDate, dateMode, customDate, bwInkSaver, cut, np, recoverPrompt]);
 
     // Non-double-enhanced B&W Ink-saver baking keyed by uid + src (no stale idx bugs!)
     useEffect(() => {
@@ -3611,6 +3612,11 @@
       if (typeof s.calMm === "number") { const c = num(s.calMm, 75, 115, 100); setCalMm(c); setCalDraft(String(c)); }
       if (typeof s.bwInkSaver === "boolean") setBwInkSaver(s.bwInkSaver);
       if (typeof s.cut === "boolean") setCut(s.cut);
+      if (typeof s.showDate === "boolean") setShowDate(s.showDate);
+      if (typeof s.dateMode === "string") setDateMode(s.dateMode);
+      if (typeof s.customDate === "string") setCustomDate(s.customDate.slice(0, 40));
+      if (["cards", "normal"].includes(s.aadhaarMode)) setAadhaarMode(s.aadhaarMode);
+      if (["home", "aadhaar", "pdf", "scanner", "print", "projects", "tools"].includes(s.tab)) setTab(s.tab);
       if (s.np && typeof s.np === "object" && !Array.isArray(s.np)) {
         const snp = s.np;
         setNp(o => ({
@@ -3624,10 +3630,16 @@
           margin: typeof snp.margin === "number" ? num(snp.margin, 0, 40, o.margin) : o.margin,
           gap: typeof snp.gap === "number" ? num(snp.gap, 0, 30, o.gap) : o.gap,
           dpi: [150, 254, 300].includes(snp.dpi) ? snp.dpi : o.dpi,
-          bright: typeof snp.bright === "number" ? num(snp.bright, -40, 40, o.bright) : o.bright,
-          contrast: typeof snp.contrast === "number" ? num(snp.contrast, 0.7, 1.6, o.contrast) : o.contrast,
+          bright: typeof snp.bright === "number" ? num(snp.bright, -60, 60, o.bright) : o.bright,
+          contrast: typeof snp.contrast === "number" ? num(snp.contrast, 0.5, 2.0, o.contrast) : o.contrast,
           sat: typeof snp.sat === "number" ? num(snp.sat, 0, 2, o.sat) : o.sat,
-          sharp: typeof snp.sharp === "number" ? num(snp.sharp, 0, 3, o.sharp) : o.sharp
+          sharp: typeof snp.sharp === "number" ? num(snp.sharp, 0, 3, o.sharp) : o.sharp,
+          quality: ["high", "standard", "draft"].includes(snp.quality) ? snp.quality : o.quality,
+          borderMm: typeof snp.borderMm === "number" ? num(snp.borderMm, 0, 3, o.borderMm) : o.borderMm,
+          borderColor: /^#[0-9a-f]{3,8}$/i.test(String(snp.borderColor || "")) ? snp.borderColor : o.borderColor,
+          bgColor: /^#[0-9a-f]{3,8}$/i.test(String(snp.bgColor || "")) ? snp.bgColor : o.bgColor,
+          whiteBgClean: typeof snp.whiteBgClean === "boolean" ? snp.whiteBgClean : o.whiteBgClean,
+          auto: typeof snp.auto === "boolean" ? snp.auto : o.auto
         }));
       }
       const normTx = (arr, maxP) => arr.slice(0, 60).filter(t => t && typeof t === "object" && typeof t.t === "string").map((t, idx) => ({
