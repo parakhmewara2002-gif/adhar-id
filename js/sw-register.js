@@ -12,5 +12,14 @@
         });
       });
     }).catch(function () {});
+
+    // Finish saving all files for offline use; retried on every launch and when the net returns
+    var fill = function () {
+      navigator.serviceWorker.ready.then(function (reg) {
+        if (reg.active) reg.active.postMessage({ type: "CACHE_ALL" });
+      });
+    };
+    fill();
+    window.addEventListener("online", fill);
   }
 })();

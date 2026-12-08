@@ -55,6 +55,18 @@
     return (hash >>> 0).toString(16).padStart(8, "0");
   }
 
+  // Re-download all offline files without deleting the saved copy first
+  async function repairOfflineCache() {
+    if (!navigator.serviceWorker) return false;
+    const reg = await navigator.serviceWorker.getRegistration("./");
+    if (!reg || !reg.active) return false;
+    return new Promise(resolve => {
+      const ch = new MessageChannel();
+      ch.port1.onmessage = e => resolve(!!(e.data && e.data.ok));
+      reg.active.postMessage({ type: "REPAIR" }, [ch.port2]);
+    });
+  }
+
   async function computeAssetSignature(isUpdateCheck) {
     const headers = isUpdateCheck ? { "x-update-check": "1" } : { "x-boot-sig": "1" };
     const mode = isUpdateCheck ? "no-store" : "force-cache";
@@ -2442,16 +2454,12 @@
       }
       const hasWork = items.some(Boolean) || npItems.length > 0 || textsA.length > 0 || textsN.length > 0;
       if (hasWork && !window.confirm("Update se abhi lagi hui photos hat sakti hain. Pehle PDF save ya print kar lein. Abhi update karein?")) return;
-      try {
-        if (window.caches) {
-          const ks = await caches.keys();
-          await Promise.all(ks.filter(k => k.startsWith(CACHE_PREFIX)).map(k => caches.delete(k)));
-        }
-        if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
-          const reg = await navigator.serviceWorker.getRegistration("./");
-          if (reg) await reg.unregister();
-        }
-      } catch (e) {}
+      let ok = false;
+      try { ok = await repairOfflineCache(); } catch (e) {}
+      if (!ok && navigator.serviceWorker && navigator.serviceWorker.controller) {
+        setErrBanner("Update poora download nahi hua. Internet check karke dobara try karein.");
+        return;
+      }
       location.reload();
     };
 
@@ -3659,13 +3667,10 @@
     };
 
     const clearTempSwCache = async () => {
-      try {
-        if (window.caches) {
-          const ks = await caches.keys();
-          await Promise.all(ks.filter(k => k.startsWith(CACHE_PREFIX)).map(k => caches.delete(k)));
-        }
-        showToast("Offline SW cache cleared (will rebuild on reload)", false);
-      } catch (e) {}
+      showToast("Offline files dobara download ho rahi hain...", false);
+      let ok = false;
+      try { ok = await repairOfflineCache(); } catch (e) {}
+      showToast(ok ? "Offline cache refresh ho gaya ✓" : "Refresh nahi hua, internet check karein. Purana offline cache safe hai.", !ok);
     };
 
     const enqueueActivePrintJob = async sourceModule => {

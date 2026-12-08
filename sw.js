@@ -41,11 +41,46 @@ const ASSETS = [
   "./js/vendor/ocr/licenses/THIRD-PARTY-OCR-NOTICES.md"
 ];
 
+// Large OCR files are cached after install, so a slow network cannot stop the app itself from being saved
+const HEAVY = ASSETS.filter(u => u.includes("/vendor/ocr/"));
+const CORE = ASSETS.filter(u => !HEAVY.includes(u));
+const NET_TIMEOUT_MS = 3000;
+
+// A redirected response cannot answer a page navigation, so store a plain copy
+async function clean(res) {
+  if (!res.redirected) return res;
+  return new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers });
+}
+
+async function download(cache, url) {
+  const res = await fetch(new Request(url, { cache: "reload" }));
+  if (!res.ok) throw new Error("HTTP " + res.status + " " + url);
+  await cache.put(url, await clean(res));
+}
+
+// Saves whatever is missing (or everything when force). Never deletes first.
+async function fillCache(force) {
+  const cache = await caches.open(CACHE_NAME);
+  let failed = 0;
+  for (const url of ASSETS) {
+    try {
+      if (force || !(await cache.match(url))) await download(cache, url);
+    } catch (err) { failed++; }
+  }
+  return failed === 0;
+}
+
 self.addEventListener("install", e => {
-  e.waitUntil(
-    caches.open(CACHE_NAME).then(c => c.addAll(ASSETS.map(u => new Request(u, { cache: "reload" }))))
-  );
+  e.waitUntil(caches.open(CACHE_NAME).then(c => Promise.all(CORE.map(u => download(c, u)))));
   self.skipWaiting();
+});
+
+self.addEventListener("message", e => {
+  const type = e.data && e.data.type;
+  if (type !== "CACHE_ALL" && type !== "REPAIR") return;
+  e.waitUntil(fillCache(type === "REPAIR").then(ok => {
+    if (e.ports[0]) e.ports[0].postMessage({ ok });
+  }));
 });
 
 self.addEventListener("activate", e => {
@@ -80,32 +115,48 @@ self.addEventListener("fetch", e => {
     return;
   }
 
-  e.respondWith((async () => {
-    const cache = await caches.open(CACHE_NAME);
-    try {
-      const fetchReq = req.mode === "navigate" ? req : new Request(req.url, { cache: "no-cache" });
-      const netRes = await fetch(fetchReq);
-      if (netRes && netRes.ok && (netRes.type === "basic" || netRes.type === "default")) {
+  const cached = caches.open(CACHE_NAME).then(async cache => {
+    const hit = await cache.match(req, { ignoreSearch: true });
+    if (hit || req.mode !== "navigate") return hit;
+    return cache.match("./index.html");
+  });
+
+  const network = (async () => {
+    const fetchReq = req.mode === "navigate" ? req : new Request(req.url, { cache: "no-cache" });
+    const netRes = await fetch(fetchReq);
+    if (netRes && netRes.ok && (netRes.type === "basic" || netRes.type === "default")) {
+      try {
+        const cache = await caches.open(CACHE_NAME);
         const oldRes = await cache.match(req, { ignoreSearch: true });
-        if (oldRes) {
-          const ct = netRes.headers.get("content-type") || "";
-          if (/text|javascript|css|json/.test(ct)) {
-            const checkDiff = Promise.all([oldRes.text(), netRes.clone().text()])
-              .then(([a, b]) => { if (a !== b) return notifyClientsUpdate(); })
-              .catch(() => {});
-            e.waitUntil(checkDiff);
-          }
+        const copy = await clean(netRes.clone());
+        if (oldRes && /text|javascript|css|json/.test(netRes.headers.get("content-type") || "")) {
+          const checkDiff = Promise.all([oldRes.text(), copy.clone().text()])
+            .then(([a, b]) => { if (a !== b) return notifyClientsUpdate(); })
+            .catch(() => {});
+          e.waitUntil(checkDiff);
         }
-        await cache.put(req, netRes.clone());
-        return netRes;
-      }
-      // Fall back to cache when server returns 4xx/5xx errors
-      const hit = await cache.match(req, { ignoreSearch: true });
-      return hit || netRes;
+        await cache.put(req, copy);
+      } catch (err) {} // storage full: still serve the network response
+    }
+    return netRes;
+  })();
+
+  e.waitUntil(network.catch(() => {}));
+
+  // Network first, but fall back to the saved copy on error or when the network hangs
+  e.respondWith((async () => {
+    let timer;
+    const slow = new Promise(resolve => { timer = setTimeout(resolve, NET_TIMEOUT_MS); });
+    try {
+      const first = await Promise.race([network, slow]);
+      if (first && first.ok) return first;
+      return (await cached) || first || await network;
     } catch (err) {
-      const hit = await cache.match(req, { ignoreSearch: true });
+      const hit = await cached;
       if (hit) return hit;
       throw err;
+    } finally {
+      clearTimeout(timer);
     }
   })());
 });
