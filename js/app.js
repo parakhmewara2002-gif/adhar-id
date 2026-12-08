@@ -31,7 +31,19 @@
     "./js/i18n.js",
     "./js/editor.js",
     "./js/pdf-loader.js",
-    "./js/app.js"
+    "./js/app.js",
+    "./js/sw-register.js",
+    "./js/pdf-core.js",
+    "./js/pdf-viewer.js",
+    "./js/pdf-annotations.js",
+    "./js/pdf-editor.js",
+    "./js/ocr-scanner.js",
+    "./js/print-manager.js",
+    "./js/projects-db.js",
+    "./js/qr-barcode.js",
+    "./js/templates-studio.js",
+    "./js/batch-quality.js",
+    "./js/studio-hub.js"
   ];
   const TEXT_COLORS = ["#000000", "#1d4ed8", "#b91c1c", "#15803d", "#4b5563"];
   const TEXT_FONTS = [
