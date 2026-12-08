@@ -755,6 +755,42 @@
     return outDoc.save({ useObjectStreams: true });
   }
 
+  // Drag a box over the text so background, hands and barcodes are left out of OCR
+  function AreaPicker({ src, onPick }) {
+    const [box, setBox] = useState(null);
+    const imgRef = useRef(null);
+    const start = useRef(null);
+    const at = e => {
+      const r = imgRef.current.getBoundingClientRect();
+      return [Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), Math.max(0, Math.min(1, (e.clientY - r.top) / r.height))];
+    };
+    const span = (a, b) => ({ x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(a[0] - b[0]), h: Math.abs(a[1] - b[1]) });
+    const finish = e => {
+      if (!start.current) return;
+      const b = span(start.current, at(e));
+      start.current = null;
+      const im = imgRef.current;
+      const sw = b.w * im.naturalWidth, sh = b.h * im.naturalHeight;
+      if (sw < 20 || sh < 10) { setBox(null); return; }
+      const k = Math.min(4, 1400 / Math.max(sw, sh));
+      const c = document.createElement("canvas");
+      c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+      c.getContext("2d").drawImage(im, b.x * im.naturalWidth, b.y * im.naturalHeight, sw, sh, 0, 0, c.width, c.height);
+      onPick(c);
+    };
+    return h("div", {
+      className: "ocr-area",
+      style: { position: "relative", display: "inline-block", touchAction: "none", cursor: "crosshair", userSelect: "none" },
+      onPointerDown: e => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); start.current = at(e); setBox(null); },
+      onPointerMove: e => { if (start.current) setBox(span(start.current, at(e))); },
+      onPointerUp: finish,
+      onPointerCancel: () => { start.current = null; setBox(null); }
+    },
+      h("img", { ref: imgRef, src, draggable: false, alt: "Text area chunein", style: { display: "block", maxWidth: "100%", maxHeight: 420 } }),
+      box && h("div", { style: { position: "absolute", left: box.x * 100 + "%", top: box.y * 100 + "%", width: box.w * 100 + "%", height: box.h * 100 + "%", border: "2px solid #2563eb", background: "rgba(37,99,235,.18)", pointerEvents: "none" } })
+    );
+  }
+
   function ScannerStudio({ onSendToAadhaar, onSendToPhoto, onSendTextToStudio }) {
     const [pages, setPages] = useState([]);
     const [selIdx, setSelIdx] = useState(0);
@@ -772,6 +808,7 @@
     const [ocrStatus, setOcrStatus] = useState(() => detectOfflineOcrCapability("hin+eng"));
     const [localDict, setLocalDict] = useState(null);
     const [searchQ, setSearchQ] = useState("");
+    const [pickArea, setPickArea] = useState(false);
 
     const fileInp = useRef(null);
     const camInp = useRef(null);
@@ -977,6 +1014,29 @@
         }
       } catch (e) {
         setErrMsg((e && e.message) || "Scan import failed");
+      } finally {
+        setBusyMsg("");
+      }
+    };
+
+    const readArea = async canvas => {
+      const pg = pages[selIdx];
+      if (!pg) return;
+      setErrMsg("");
+      setBusyMsg("Chuna hua hissa padh rahe hain...");
+      try {
+        const res = await runOfflineOcrOnSource(canvas, ocrLang, { skipAutoRotate: true });
+        if (res.ok && res.text) {
+          setPages(prev => prev.map(x => {
+            if (x.id !== pg.id) return x;
+            const text = x.ocrText ? x.ocrText + "\n" + res.text : res.text;
+            return { ...x, ocrText: text, fields: null, ocrNote: "Chuna hua hissa padha (~" + res.confidence + "% conf)." };
+          }));
+        } else {
+          setErrMsg(res.reason || "Is hisse mein text nahi mila, box thoda bada banayein.");
+        }
+      } catch (e) {
+        setErrMsg((e && e.message) || "OCR failed");
       } finally {
         setBusyMsg("");
       }
@@ -1334,12 +1394,16 @@
             }, lbl)),
             h("button", { className: "sm", onClick: aiFixSelectedGeometry }, I.bolt || null, "AI Fix (Cut+Tilt)"),
             h("button", { className: "sm", onClick: rotateSelectedPage }, I.rotR || null, "90°"),
+            h("button", { className: "sm " + (pickArea ? "p" : ""), "aria-pressed": pickArea, onClick: () => setPickArea(v => !v) }, I.crop || null, "Hissa chun kar padho"),
             h("button", { className: "sm p", onClick: () => runOcrOnSelected(false) }, I.scan || null, "Run Offline OCR"),
             h("button", { className: "sm", onClick: () => runOcrOnSelected(true) }, I.refresh || null, "Retry Enhanced OCR")
           ),
           h("div", { style: { textAlign: "center", background: "var(--surface2)", borderRadius: 10, padding: 8, border: "1px solid var(--line)" } },
-            h("img", { src: activePg.processedSrc || activePg.origSrc, alt: "Selected scan preview", style: { maxWidth: "100%", maxHeight: 420, objectFit: "contain", borderRadius: 6 } })
+            pickArea
+              ? h(AreaPicker, { key: activePg.id, src: (activePg.rotSteps ? activePg.processedSrc : activePg.origSrc) || activePg.origSrc, onPick: readArea })
+              : h("img", { src: activePg.processedSrc || activePg.origSrc, alt: "Selected scan preview", style: { maxWidth: "100%", maxHeight: 420, objectFit: "contain", borderRadius: 6 } })
           ),
+          pickArea && h("div", { className: "note" }, "Jo likhai padhni hai uske upar ungli se box banayein. Har baar naya text neeche jud jayega."),
           activePg.ocrNote && h("div", { className: "note", role: "status", style: { fontWeight: 600 } }, activePg.ocrNote),
           (typeof onSendToAadhaar === "function" || typeof onSendToPhoto === "function") && h("div", { className: "btns" },
             typeof onSendToAadhaar === "function" && h("button", {
