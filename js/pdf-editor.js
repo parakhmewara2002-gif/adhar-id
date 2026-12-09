@@ -377,7 +377,8 @@
             });
           } catch (er) {}
           pdfJsDocsRef.current = { [srcId]: pdfJsDoc };
-          commitDoc({ sources: { [srcId]: { bytes, password, name: fileName, metadata: meta.metadata } }, pages: newPages });
+          // Old pages point at destroyed documents, so undo history starts fresh
+          setHist({ past: [], present: { sources: { [srcId]: { bytes, password, name: fileName, metadata: meta.metadata } }, pages: newPages }, future: [] });
           setActivePage(0);
           setSelectedPages(new Set());
           setSelectedAnnotId(null);
@@ -1295,6 +1296,7 @@
               max: 1,
               step: 0.05,
               value: selectedAnnot ? (selectedAnnot.opacity ?? 1) : (curAnnotType === "highlight" ? 0.35 : 1),
+              onPointerDown: pushSnapshot,
               onChange: e => {
                 const op = +e.target.value;
                 if (selectedAnnot) updateAnnot(activePage, selectedAnnot.id, { opacity: op });

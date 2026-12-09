@@ -67,8 +67,20 @@
       const imgId = pageId + 2;
       const imName = "/Im" + (i + 1);
       const cs = pg.colorSpace === "DeviceGray" ? "/DeviceGray" : "/DeviceRGB";
-      const pgW = (typeof pg.pageW_pt === "number" && pg.pageW_pt > 0) ? pg.pageW_pt : A4_PT_W;
-      const pgH = (typeof pg.pageH_pt === "number" && pg.pageH_pt > 0) ? pg.pageH_pt : A4_PT_H;
+      // Some callers pass wPx/hPx instead of width/height
+      const imgW = Math.round(pg.width || pg.wPx || 0), imgH = Math.round(pg.height || pg.hPx || 0);
+      if (!(imgW > 0 && imgH > 0)) throw new Error("Missing image size for PDF page " + (i + 1));
+      let pgW = A4_PT_W, pgH = A4_PT_H;
+      if (typeof pg.pageW_pt === "number" && pg.pageW_pt > 0 && typeof pg.pageH_pt === "number" && pg.pageH_pt > 0) {
+        pgW = pg.pageW_pt; pgH = pg.pageH_pt;
+      } else {
+        // No page size given: use A4 in the photo's orientation, shrunk to the photo's shape so it is never stretched
+        const ar = imgW / imgH;
+        const bw = ar > 1 ? A4_PT_H : A4_PT_W, bh = ar > 1 ? A4_PT_W : A4_PT_H, bar = bw / bh;
+        if (Math.abs(ar / bar - 1) <= 0.03) { pgW = bw; pgH = bh; }
+        else if (ar > bar) { pgW = bw; pgH = bw / ar; }
+        else { pgH = bh; pgW = bh * ar; }
+      }
       const streamCmd = "q\n" + pgW.toFixed(4) + " 0 0 " + pgH.toFixed(4) + " 0 0 cm\n" + imName + " Do\nQ\n";
 
       startObj(pageId);
@@ -86,7 +98,7 @@
 
       startObj(imgId);
       pushStr(
-        "<< /Type /XObject /Subtype /Image /Width " + pg.width + " /Height " + pg.height +
+        "<< /Type /XObject /Subtype /Image /Width " + imgW + " /Height " + imgH +
         " /ColorSpace " + cs + " /BitsPerComponent 8 /Filter /DCTDecode /Length " + pg.jpegBytes.length + " >>\nstream\n"
       );
       pushBytes(pg.jpegBytes);
@@ -563,7 +575,7 @@
       if (!textOnly) {
         for (let i = 0; i < npItems.length; i++) {
           const it = npItems[i];
-          const usePreBw = !!(bwInkSaver && it.bwSrc);
+          const usePreBw = !!(bwInkSaver && it.bwSrc && !hasGlobalTone);
           const srcUse = usePreBw ? it.bwSrc : ((np.auto && it.fx) ? it.fx : it.src);
           if (srcUse && !loadedCache.has(srcUse)) {
             try { loadedCache.set(srcUse, await loadImg(srcUse)); } catch (e) {}

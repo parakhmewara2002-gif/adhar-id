@@ -463,7 +463,8 @@
         const rgtLen = Math.hypot(quadPx[2][0] - quadPx[1][0], quadPx[2][1] - quadPx[1][1]);
         const qw = Math.max(16, (topLen + botLen) / 2);
         const qh = Math.max(16, (lftLen + rgtLen) / 2);
-        const scaleOut = Math.min(w / qw, h / qh);
+        const oddRot = (((p.rot || 0) % 4) + 4) % 2 === 1;
+        const scaleOut = Math.min((oddRot ? h : w) / qw, (oddRot ? w : h) / qh);
         natW = Math.max(16, Math.round(qw * scaleOut));
         natH = Math.max(16, Math.round(qh * scaleOut));
 
@@ -810,7 +811,7 @@
       (z > 1.75) ||
       ((ox > 0.14 || oy > 0.14) && clipInfo.clippedSides >= 1);
     const overCut = !!(useP.quad && (
-      (quadAreaFrac < 0.36 && (!origStats || origStats.spread > 14)) ||
+      (quadAreaFrac < 0.20 && (!origStats || origStats.spread > 14)) ||
       (quadAreaFrac < 0.78 && clipInfo.clippedSides >= 2)
     ));
     const tilted = !!(tiltInfo && tiltInfo.confidence >= 0.40 && Math.abs(tiltInfo.straightenDeg) >= 1.8 && Math.abs(tiltInfo.straightenDeg) <= 28);

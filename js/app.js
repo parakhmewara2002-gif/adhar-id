@@ -252,7 +252,7 @@
     );
   });
 
-  const TextLayer = memo(function TextLayer({ list, scale, selId, inlineTxId, passOx, passOy, oobIds, pageW, pageH, onSel, onInlineEdit, onBeginDrag, onMove, dragRef, pinchRef }) {
+  const TextLayer = memo(function TextLayer({ list, scale, selId, inlineTxId, passOx, passOy, oobIds, pageW, pageH, onSel, onInlineEdit, onBeginDrag, onMove, dragRef, pinchRef, locked }) {
     const pw = pageW || 210, ph = pageH || 297;
     const down = (e, x) => {
       if (e.isPrimary === false || (e.button && e.button !== 0) || (pinchRef && pinchRef.current)) return;
@@ -260,6 +260,7 @@
       if (inlineTxId === x.id) return;
       e.stopPropagation();
       onSel(x.id);
+      if (locked) return;
       dragRef.current = { id: x.id, px: e.clientX, py: e.clientY, x: x.x, y: x.y, moved: false };
       try { e.currentTarget.setPointerCapture(e.pointerId); } catch (er) {}
     };
@@ -1036,7 +1037,9 @@
       let alive = true;
       window.AdahPdfLoader.ensureModule(src).then(() => {
         if (alive) setStudioMods(m => ({ ...m, [tab]: true }));
-      }).catch(() => {});
+      }).catch(err => {
+        if (alive) setErrBanner("Yeh section offline load nahi hua. Ek baar internet se kholein, phir dobara try karein.");
+      });
       return () => { alive = false; };
     }, [tab, studioMods]);
 
@@ -1048,6 +1051,13 @@
       }
     }, [privacyOpen]);
 
+    // Text ids restored from a draft/project must never be handed out again
+    useEffect(() => {
+      let top = txId.current;
+      [textsA, textsN].forEach(arr => (arr || []).forEach(x => { if (x && typeof x.id === "number" && x.id > top) top = x.id; }));
+      txId.current = top;
+    }, [textsA, textsN]);
+
     // Autosave layout & text metadata for session recovery + mark dirty closure safely
     useEffect(() => {
       const hasWork = items.some(Boolean) || npItems.length > 0 || textsA.length > 0 || textsN.length > 0;
@@ -1057,7 +1067,8 @@
           const snapshot = {
             ts: Date.now(),
             tab, aadhaarMode, n, bw, gx, gy, mx, calMm, showDate, dateMode, customDate, bwInkSaver, cut, np,
-            textsA, textsN
+            // With a PIN lock set, typed names/numbers are not kept in the browser draft
+            textsA: pinHash ? [] : textsA, textsN: pinHash ? [] : textsN
           };
           localStorage.setItem("aadhaarPrint.autosaveDraft", JSON.stringify(snapshot));
           if (hasWork) localStorage.setItem("aadhaarPrint.dirtySession", "1");
@@ -1065,7 +1076,7 @@
         } catch (e) {}
       }, 450);
       return () => clearTimeout(t);
-    }, [items, npItems, textsA, textsN, tab, aadhaarMode, n, bw, gx, gy, mx, calMm, showDate, dateMode, customDate, bwInkSaver, cut, np, recoverPrompt]);
+    }, [items, npItems, textsA, textsN, tab, aadhaarMode, n, bw, gx, gy, mx, calMm, showDate, dateMode, customDate, bwInkSaver, cut, np, recoverPrompt, pinHash]);
 
     // Non-double-enhanced B&W Ink-saver baking keyed by uid + src (no stale idx bugs!)
     useEffect(() => {
@@ -3102,7 +3113,7 @@
                     }
                   }, pageSlots),
                   showRuler100 && h(Ruler100),
-                  h(TextLayer, {
+                  h(TextLayer, { locked,
                     list: textsA.filter(x => Math.min(numPages - 1, x.page || 0) === pIdx),
                     scale,
                     selId: activeSelKind === "text" ? txSel : -1,
@@ -3520,7 +3531,7 @@
                 })
               ),
               showRuler100 && h(Ruler100),
-              h(TextLayer, {
+              h(TextLayer, { locked,
                 list: textsN.filter(x => Math.min(Math.max(0, npRenderPages.length - 1), x.page || 0) === pi),
                 scale,
                 selId: activeSelKind === "text" ? txSel : -1,

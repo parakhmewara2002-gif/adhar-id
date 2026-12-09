@@ -400,7 +400,9 @@
               pdfPage.drawRectangle({ x, y: pageH - yTop - totalH, width: Math.max(w, png.widthPt), height: totalH, color: parseHexRgb(a.bgColor, PDFLib), opacity: 0.92 });
             }
             const emb = await outDoc.embedPng(png.bytes);
-            pdfPage.drawImage(emb, { x, y: pageH - yTop - png.heightPt, width: png.widthPt, height: png.heightPt, opacity: op });
+            const spare = Math.max(0, w - png.widthPt);
+            const drawX = a.align === "center" ? x + spare / 2 : (a.align === "right" ? x + spare : x);
+            pdfPage.drawImage(emb, { x: drawX, y: pageH - yTop - png.heightPt, width: png.widthPt, height: png.heightPt, opacity: op });
           }
         }
       } else if ((a.type === "image" || a.type === "signature" || a.type === "stamp") && (a.src || a.bytes)) {

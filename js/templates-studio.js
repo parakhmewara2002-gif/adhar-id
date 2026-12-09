@@ -154,10 +154,14 @@
     const safeColor = (c, d) => /^#[0-9a-f]{3,8}$/i.test(String(c || "")) ? String(c) : d;
     const isSafeSrc = s => St.isSafeLocalImageSrc ? St.isSafeLocalImageSrc(s) : (typeof s === "string" && /^blob:/i.test(s));
     const allowedTypes = new Set(["shape", "text", "photo", "qr"]);
+    const seenIds = new Set();
     const normEl = (el, idx) => {
       if (!el || typeof el !== "object" || !allowedTypes.has(el.type)) return null;
+      let eid = typeof el.id === "string" && el.id ? el.id.slice(0, 40) : ("el_" + idx);
+      while (seenIds.has(eid)) eid += "_" + idx;
+      seenIds.add(eid);
       const base = {
-        id: typeof el.id === "string" && el.id ? el.id.slice(0, 48) : ("el_" + idx),
+        id: eid,
         type: el.type,
         x: clampN(el.x, 0, 95, 10),
         y: clampN(el.y, 0, 95, 10),

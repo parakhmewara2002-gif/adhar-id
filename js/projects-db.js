@@ -65,7 +65,11 @@
   }
 
   function writeFallbackProjects(arr) {
-    try { if (typeof localStorage !== "undefined") localStorage.setItem(FALLBACK_KEY, JSON.stringify(arr)); } catch (e) {}
+    try {
+      localStorage.setItem(FALLBACK_KEY, JSON.stringify(arr));
+    } catch (e) {
+      throw new Error("Project save nahi hua: browser storage full ya band hai.");
+    }
   }
 
   async function listProjects() {

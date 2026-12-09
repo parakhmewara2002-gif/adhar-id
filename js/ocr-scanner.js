@@ -219,7 +219,7 @@
 
     const lower = cleanText.toLowerCase();
     // 1. Aadhaar 12-digit number (ignore VID 16-digit)
-    const aadhaarM = cleanText.match(/(?<!\d)(\d{4})[\s-]?(\d{4})[\s-]?(\d{4})(?!\d)/);
+    const aadhaarM = cleanText.match(/(?<!\d[ -]?)(\d{4})[ -]?(\d{4})[ -]?(\d{4})(?![ -]?\d)/);
     if (aadhaarM) {
       pushField("Aadhaar No.", aadhaarM[1] + " " + aadhaarM[2] + " " + aadhaarM[3]);
     }
@@ -815,6 +815,7 @@
     const dictInp = useRef(null);
     const videoRef = useRef(null);
     const streamRef = useRef(null);
+    const mountedRef = useRef(true);
     const blobsRef = useRef(new Set());
 
     useEffect(() => {
@@ -837,6 +838,7 @@
     }, [pages]);
 
     useEffect(() => () => {
+      mountedRef.current = false;
       if (streamRef.current) {
         try { streamRef.current.getTracks().forEach(t => t.stop()); } catch (e) {}
       }
@@ -1030,7 +1032,9 @@
           setPages(prev => prev.map(x => {
             if (x.id !== pg.id) return x;
             const text = x.ocrText ? x.ocrText + "\n" + res.text : res.text;
-            return { ...x, ocrText: text, fields: null, ocrNote: "Chuna hua hissa padha (~" + res.confidence + "% conf)." };
+            let fields = null;
+            try { fields = extractSmartFields(text).items; } catch (e) {}
+            return { ...x, ocrText: text, fields, ocrNote: "Chuna hua hissa padha (~" + res.confidence + "% conf)." };
           }));
         } else {
           setErrMsg(res.reason || "Is hisse mein text nahi mila, box thoda bada banayein.");
@@ -1050,6 +1054,7 @@
       }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+        if (!mountedRef.current) { stream.getTracks().forEach(t => t.stop()); return; }
         streamRef.current = stream;
         setCamActive(true);
         setTimeout(() => {
@@ -1196,7 +1201,7 @@
         setBusyMsg("AI Offline OCR page " + (i + 1) + "/" + pages.length + "...");
         const pg = pages[i];
         const ocrSrc = pg.mode === "bw" ? (pg.origSrc || pg.processedSrc) : (pg.processedSrc || pg.origSrc);
-        const res = await runOfflineOcrOnSource(ocrSrc, ocrLang, {});
+        const res = await runOfflineOcrOnSource(ocrSrc, ocrLang, { rotateDeg: pg.mode === "bw" ? ((pg.rotSteps || 0) * 90) : 0 });
         if (res && res.ok) {
           setPages(prev => prev.map((x, idx) => idx === i ? {
             ...x,
