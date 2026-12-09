@@ -119,7 +119,7 @@ self.addEventListener("fetch", e => {
     const hit = await cache.match(req, { ignoreSearch: true });
     if (hit || req.mode !== "navigate") return hit;
     return cache.match("./index.html");
-  });
+  }).catch(() => null);
 
   const network = (async () => {
     const fetchReq = req.mode === "navigate" ? req : new Request(req.url, { cache: "no-cache" });
