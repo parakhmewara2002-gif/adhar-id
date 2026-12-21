@@ -549,8 +549,7 @@ input[type=range]:hover::-moz-range-thumb,input[type=range]:active::-moz-range-t
 .slot.empty{border:.45mm dashed #94a3b8;border-radius:2mm;background:rgba(248,250,252,.85);display:flex;align-items:center;justify-content:center;text-align:center;color:#475569;font-size:13px;font-family:system-ui,sans-serif;cursor:default}
 .slot.off{opacity:.2}
 .slot.sel{outline:.85mm solid #2563eb;box-shadow:0 0 0 1.6mm rgba(37,99,235,.16);z-index:4}
-.slot.has{overflow:visible;background:#fff}
-@media print{.slot.has{background:transparent;mix-blend-mode:multiply}}
+.slot.has{overflow:visible;background:transparent;mix-blend-mode:multiply}
 .slot.drag{z-index:3}
 .slot.spin img{transition:transform .28s var(--ease)}
 .grid.locked .slot,.slot.empty{touch-action:pan-y pinch-zoom}
