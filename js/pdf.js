@@ -490,7 +490,10 @@
             const usePreBw = !!(bwInkSaver && it.bwSrc);
             const srcUse = usePreBw ? it.bwSrc : it.src;
             const im = loadedCache.get(srcUse);
+            // multiply: card ka white hissa neighbour card ko dhakta nahi (overlap par dono dikhte hain)
+            ctx.globalCompositeOperation = "multiply";
             if (im) drawBoundedImage(ctx, im, x, y, w, h, it.rot || 0, "contain", bwInkSaver && !usePreBw);
+            ctx.globalCompositeOperation = "source-over";
 
             if (cut) drawCutGuides(ctx, x, y, w, h, pxPerMm);
 
