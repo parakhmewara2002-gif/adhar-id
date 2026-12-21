@@ -1981,6 +1981,7 @@ async function run() {
       await page.getByRole("button", { name: /^Portrait$/i }).click();
 
       // 3. Printable Area Safe Margin Warning + Move Inside Safe Area
+      await page.getByLabel("Safe area check").check();
       await page.getByRole("tab", { name: /Text & Stamps/i }).click();
       await page.getByRole("button", { name: /\+ Naya Text/i }).click();
       await page.getByLabel("Text content").fill("Border Clip Test");
