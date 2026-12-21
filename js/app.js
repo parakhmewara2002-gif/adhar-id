@@ -657,6 +657,9 @@
     const [ghostRefN, setGhostRefN] = useState("");
     const [printerState, setPrinterState] = useState(() => readPrinterProfilesState());
     const [safePrintModal, setSafePrintModal] = useState(null);
+    // Safe-area check optional: default OFF so cards can be zoomed/enlarged freely.
+    const [safeCheck, setSafeCheck] = useState(() => { try { return localStorage.getItem("aadhaarPrint.safeCheck") === "1"; } catch (e) { return false; } });
+    const toggleSafeCheck = v => { setSafeCheck(v); try { localStorage.setItem("aadhaarPrint.safeCheck", v ? "1" : "0"); } catch (e) {} };
     const [testPrintSrc, setTestPrintSrc] = useState("");
     const [showFeedHelp, setShowFeedHelp] = useState(false);
     const [inlineOcr, setInlineOcr] = useState(null);
@@ -737,7 +740,7 @@
       items: St.blankItems(),
       show: St.blankShow(),
       n: Math.round(num(S.n, 1, MAXN, 4)),
-      dw: Array.from({ length: MAXN }, (_, i) => num(Array.isArray(S.dw) ? S.dw[i] : 0, -170, 160, 0)),
+      dw: Array.from({ length: MAXN }, (_, i) => num(Array.isArray(S.dw) ? S.dw[i] : 0, -170, 400, 0)),
       texts: []
     }));
     const [histN, setHistN] = useState(() => St.createHistory({
@@ -1534,7 +1537,7 @@
           } else {
             deltaW = sy * ldy / ratio;
           }
-          const nextW = r1(Math.max(25, Math.min(195, act.startW + deltaW)));
+          const nextW = r1(Math.max(25, Math.min(400, act.startW + deltaW)));
           const nextH = r1(nextW * ratio);
           const nextDw = r1(nextW - act.bw);
           const actualDw = nextW - act.startW;
@@ -1717,7 +1720,7 @@
           }));
         } else if (p.kind === "aadhaar") {
           if (sizeLockRef.current) { setPinchHud("Size Lock ON (unlock to resize)"); return; }
-          const nextDw = r1(Math.max(25 - p.bw, Math.min(195 - p.bw, p.startW * ratio - p.bw)));
+          const nextDw = r1(Math.max(25 - p.bw, Math.min(400 - p.bw, p.startW * ratio - p.bw)));
           const nextW = r1(p.bw + nextDw);
           const nextH = r1(nextW * BH0 / BW0);
           setPinchHud("Card " + (p.i + 1) + ": " + nextW + "×" + nextH + " mm");
@@ -2449,7 +2452,7 @@
 
     const bumpBw = d => setBw(b => Math.round(Math.min(190, Math.max(40, b + d)) * 10) / 10);
     const bumpDw = (i, delta) => commitA(d => {
-      const next = Math.round(Math.max(20 - bw, Math.min(200 - bw, (d.dw[i] || 0) + delta)) * 10) / 10;
+      const next = Math.round(Math.max(20 - bw, Math.min(400 - bw, (d.dw[i] || 0) + delta)) * 10) / 10;
       if (next === (d.dw[i] || 0)) return d;
       return { ...d, dw: d.dw.map((x, j) => j === i ? next : x) };
     });
@@ -2691,7 +2694,7 @@
       }
       textsN.forEach(tx => pushTextOobBox(tx, passN, Math.max(0, npPages.length - 1)));
     }
-    const oobInfo = computeOobLocal(oobBoxes, pageW, pageH, safeMargins);
+    const oobInfo = safeCheck ? computeOobLocal(oobBoxes, pageW, pageH, safeMargins) : { hasWarnings: false, warnings: [], safeBox: null };
     const oobIdSet = new Set((oobInfo.warnings || []).map(w => w.id));
 
     const clampOutOfBounds = () => {
@@ -3984,6 +3987,10 @@
                   value: activeProfile.offsetYMm,
                   onChange: e => updateActiveProfile({ offsetYMm: num(parseFloat(e.target.value), -30, 30, 0) })
                 })
+              ),
+              h("label", { className: "pdf-field", title: "ON = printer margin se bahar jaane par warning. OFF = card jitna chaho bada/zoom karo" },
+                h("input", { type: "checkbox", "aria-label": "Safe area check", checked: safeCheck, onChange: e => toggleSafeCheck(e.target.checked) }),
+                h("span", null, "Safe check")
               ),
               h("label", { className: "pdf-field" },
                 h("span", null, "Safe mm:"),
