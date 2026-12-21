@@ -1038,7 +1038,9 @@
       if (useP.quad && CV && CV.validateQuad) {
         const iw = img.naturalWidth || img.width || rw;
         const ih = img.naturalHeight || img.height || rh;
-        const qv = CV.validateQuad(useP.quad, iw, ih, opts.targetRatio || 0);
+        let qv = CV.validateQuad(useP.quad, iw, ih, opts.targetRatio || 0);
+        // Lamba/alag shape ka card: sirf ratio match na hone par cut mat todo, baaki checks pass hon to cut rakho
+        if (!qv.ok && qv.reason === "aspect_mismatch") qv = CV.validateQuad(useP.quad, iw, ih, 0);
         if (!qv.ok) {
           useP = { rot: 0, zoom: 1, ang: 0, ox: 0, oy: 0, quad: null, enh: useP.enh };
           cropRejected = true;

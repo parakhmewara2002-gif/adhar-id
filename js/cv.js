@@ -1151,8 +1151,10 @@
     if (asp > 4.2) return { ok: false, reason: "extreme_aspect_ratio" };
     if (targetRatio && targetRatio > 0) {
       const quadR = topW / Math.max(1, sideH);
-      const rel = Math.max(quadR / targetRatio, targetRatio / Math.max(0.1, quadR));
-      if (rel > 2.8) return { ok: false, reason: "aspect_mismatch" };
+      const relOf = t => Math.max(quadR / t, t / Math.max(0.1, quadR));
+      // Card portrait (khada) ya landscape (lamba) dono chalte hain; sirf bahut lambi/patli strip reject.
+      const rel = Math.min(relOf(targetRatio), relOf(1 / targetRatio));
+      if (rel > 3.2) return { ok: false, reason: "aspect_mismatch" };
     }
     return { ok: true, areaFrac: Number(areaFrac.toFixed(3)), aspect: Number((topW / Math.max(1, sideH)).toFixed(3)) };
   }
